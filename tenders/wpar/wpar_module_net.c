@@ -104,8 +104,8 @@ static int handle_cmdarg(char *cmdarg, struct mft *mft)
             return -1;
         }
         memcpy(ifaces[index], iface, sizeof(ifaces[index]));
-        e->attached    = true;
-        module_in_use  = true;
+        e->attached = true;
+        module_in_use = true;
     } else if (which == opt_net_mac) {
         uint8_t mac[6];
         rc = sscanf(cmdarg,
@@ -139,12 +139,12 @@ static int setup(struct wpar *w, struct mft *mft)
             continue;
 
         int mtu = -1;
-        int fd  = tap_attach(ifaces[i], &mtu);
+        int fd = tap_attach(ifaces[i], &mtu);
         if (fd < 0 || mtu < 0)
             err(1, "Could not attach interface: %s", ifaces[i]);
 
         mft->e[i].u.net_basic.mtu = mtu;
-        mft->e[i].b.hostfd        = fd;
+        mft->e[i].b.hostfd = fd;
 
         char no_mac[6] = {0};
         if (memcmp(mft->e[i].u.net_basic.mac, no_mac, sizeof no_mac) == 0)
@@ -165,7 +165,7 @@ static int setup(struct wpar *w, struct mft *mft)
         if (w->npollfds >= WPAR_MAX_FDS + 1)
             errx(1, "Too many network/block devices (max %d)", WPAR_MAX_FDS);
 
-        w->pollfds[w->npollfds].fd     = fd;
+        w->pollfds[w->npollfds].fd = fd;
         w->pollfds[w->npollfds].events = POLLIN;
         w->npollfds++;
 

@@ -58,7 +58,7 @@
 /*
  * Maximum number of open host file descriptors (net + block combined).
  */
-#define WPAR_MAX_FDS  MFT_MAX_ENTRIES
+#define WPAR_MAX_FDS MFT_MAX_ENTRIES
 
 /*
  * Central tender state, analogous to struct spt on Linux.
@@ -67,20 +67,21 @@
  * The spt_boot_info epollfd/timerfd fields are filled with AIX-appropriate
  * substitutes:
  *
- *   epollfd  → the index into pollfds[] of the internal timer slot (SPT_INTERNAL_TIMERFD)
- *   timerfd  → not used (set to -1); timing is driven by SIGALRM / setitimer.
+ *   epollfd  → the index into pollfds[] of the internal timer slot
+ * (SPT_INTERNAL_TIMERFD) timerfd  → not used (set to -1); timing is driven by
+ * SIGALRM / setitimer.
  *
  * The unikernel binding on AIX is expected to use poll(2) directly via the fd
  * it receives in spt_boot_info.epollfd.  See WPAR.md §Syscall mapping.
  */
 struct wpar {
-    uint8_t  *mem;
-    size_t    mem_size;
+    uint8_t *mem;
+    size_t mem_size;
     struct spt_boot_info *bi;
 
     /* poll(2) array, index 0 reserved for the internal timer pipe. */
-    struct pollfd  pollfds[WPAR_MAX_FDS + 1];
-    int            npollfds;
+    struct pollfd pollfds[WPAR_MAX_FDS + 1];
+    int npollfds;
 
     /* Read end of the timer-wakeup pipe (index 0 in pollfds[]). */
     int timerfd_r;
@@ -115,9 +116,9 @@ struct wpar_module {
 /*
  * Declare a module (placed in the "modules" ELF section, same scheme as spt).
  */
-#define DECLARE_MODULE(module_name, ...)                                        \
-    static struct wpar_module __module_##module_name                            \
-        __attribute((section("modules"), aligned(8)))                           \
+#define DECLARE_MODULE(module_name, ...)                                       \
+    static struct wpar_module __module_##module_name                           \
+        __attribute((section("modules"), aligned(8)))                          \
         __attribute((used)) = {.name = #module_name, .ops = {__VA_ARGS__}};
 
 #endif /* WPAR_H */

@@ -130,8 +130,7 @@ static int tap_fd_ifname(int fd, char *name, int *flags)
         char devpath[PATH_MAX];
         snprintf(devpath, sizeof(devpath), "/dev/%s", de->d_name);
         struct stat ds;
-        if (stat(devpath, &ds) == 0 &&
-            S_ISCHR(ds.st_mode) &&
+        if (stat(devpath, &ds) == 0 && S_ISCHR(ds.st_mode) &&
             ds.st_rdev == st.st_rdev) {
             if (strlen(de->d_name) >= IFNAMSIZ)
                 break;
@@ -146,7 +145,8 @@ static int tap_fd_ifname(int fd, char *name, int *flags)
     return -1;
 }
 
-#else /* !__linux__ && !__FreeBSD__ && !__OpenBSD__ && !__DragonFly__ && !_AIX */
+#else /* !__linux__ && !__FreeBSD__ && !__OpenBSD__ && !__DragonFly__ && !_AIX \
+       */
 
 #error Unsupported target
 

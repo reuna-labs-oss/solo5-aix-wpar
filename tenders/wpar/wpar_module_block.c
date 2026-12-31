@@ -35,12 +35,12 @@
  *      Open O_RDWR, capacity via lseek(SEEK_END).
  *
  *   2. LVM logical volumes (e.g. /dev/fslv00) — expose a raw block device.
- *      The caller would pass the LVM LV device path via --block:NAME=/dev/fslvNN.
- *      Capacity must be obtained via ioctl(IOCINFO) on AIX (not BLKGETSIZE64
- *      which is Linux-only); see <sys/ioctl.h> and devinfo structure.  The
- *      existing block_attach() falls back to lseek(SEEK_END) which works on
- *      AIX character-mode LV devices opened O_RDWR, but is less reliable than
- *      IOCINFO for raw volume group elements.  An AIX-specific block_attach
+ *      The caller would pass the LVM LV device path via
+ * --block:NAME=/dev/fslvNN. Capacity must be obtained via ioctl(IOCINFO) on AIX
+ * (not BLKGETSIZE64 which is Linux-only); see <sys/ioctl.h> and devinfo
+ * structure.  The existing block_attach() falls back to lseek(SEEK_END) which
+ * works on AIX character-mode LV devices opened O_RDWR, but is less reliable
+ * than IOCINFO for raw volume group elements.  An AIX-specific block_attach
  *      variant using IOCINFO should be added when LV backing is needed.
  *
  *   3. Raw device slices (rX mode) — AIX 's "raw disk" access via /dev/rhdiskN
@@ -107,15 +107,16 @@ static int handle_cmdarg(char *cmdarg, struct mft *mft)
         off_t capacity;
         int fd = block_attach(path, &capacity);
         e->u.block_basic.capacity = capacity;
-        e->b.hostfd   = fd;
-        e->attached   = true;
+        e->b.hostfd = fd;
+        e->attached = true;
         module_in_use = true;
     } else if (which == opt_block_size) {
         uint16_t block_size;
-        int rc = sscanf(cmdarg,
-                        "--block-sector-size:%" XSTR(MFT_NAME_MAX) "[A-Za-z0-9]="
-                                                                    "%hu",
-                        name, &block_size);
+        int rc =
+            sscanf(cmdarg,
+                   "--block-sector-size:%" XSTR(MFT_NAME_MAX) "[A-Za-z0-9]="
+                                                              "%hu",
+                   name, &block_size);
         if (rc != 2)
             return -1;
         if (block_size < 512 || block_size & (block_size - 1)) {
@@ -146,9 +147,9 @@ static int setup(struct wpar *w __attribute__((unused)), struct mft *mft)
         if (mft->e[i].u.block_basic.block_size == 0)
             mft->e[i].u.block_basic.block_size = 512;
 
-        const char *name       = mft->e[i].name;
-        uint16_t    block_size = mft->e[i].u.block_basic.block_size;
-        off_t       capacity   = mft->e[i].u.block_basic.capacity;
+        const char *name = mft->e[i].name;
+        uint16_t block_size = mft->e[i].u.block_basic.block_size;
+        off_t capacity = mft->e[i].u.block_basic.capacity;
 
         assert((block_size & (block_size - 1)) == 0);
         if ((capacity & (block_size - 1)) != 0)

@@ -125,7 +125,8 @@ struct wpar *wpar_init(size_t mem_size)
     if ((uint64_t)(mem_size - 1) >= (uint64_t)&__executable_start) {
         uint64_t max_mem_size_mb = (uint64_t)&__executable_start >> 20;
         warnx("Maximum guest memory size (%lu MB) exceeded.", max_mem_size_mb);
-        errx(1, "Either decrease --mem, or recompile solo5-wpar as a PIE executable.");
+        errx(1, "Either decrease --mem, or recompile solo5-wpar as a PIE "
+                "executable.");
     }
 #endif
 
@@ -135,9 +136,9 @@ struct wpar *wpar_init(size_t mem_size)
      * the same offset trick as spt so that guest address 0 is unmapped.
      */
     int prot = PROT_READ | PROT_WRITE | (use_exec_heap ? PROT_EXEC : 0);
-    w->mem = mmap((void *)(uintptr_t)SPT_HOST_MEM_BASE,
-                  mem_size - SPT_HOST_MEM_BASE,
-                  prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    w->mem =
+        mmap((void *)(uintptr_t)SPT_HOST_MEM_BASE, mem_size - SPT_HOST_MEM_BASE,
+             prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
     if (w->mem == MAP_FAILED)
         err(1, "Error allocating guest memory");
     assert(w->mem == (void *)(uintptr_t)SPT_HOST_MEM_BASE);
@@ -158,10 +159,10 @@ struct wpar *wpar_init(size_t mem_size)
 
     w->timerfd_r = pipefds[0];
     w->timerfd_w = pipefds[1];
-    g_timerfd_w  = pipefds[1];
+    g_timerfd_w = pipefds[1];
 
     /* Slot 0: the timer pipe read end, identified as SPT_INTERNAL_TIMERFD. */
-    w->pollfds[0].fd     = w->timerfd_r;
+    w->pollfds[0].fd = w->timerfd_r;
     w->pollfds[0].events = POLLIN;
     w->npollfds = 1;
 
@@ -183,7 +184,7 @@ int wpar_guest_mprotect(void *t_arg, uint64_t addr_start, uint64_t addr_end,
     struct wpar *w = t_arg;
 
     assert(addr_start <= w->mem_size);
-    assert(addr_end   <= w->mem_size);
+    assert(addr_end <= w->mem_size);
     assert(addr_start < addr_end);
 
     uint8_t *vaddr_start = w->mem + addr_start;
@@ -209,7 +210,7 @@ static void setup_cmdline(uint8_t *cmdline, int argc, char **argv)
             break;
         }
         cmdline_free -= alen;
-        cmdline      += alen;
+        cmdline += alen;
     }
 }
 
@@ -218,11 +219,10 @@ void wpar_boot_info_init(struct wpar *w, uint64_t p_end, int cmdline_argc,
 {
     uint64_t lowmem_pos = SPT_BOOT_INFO_BASE;
 
-    struct spt_boot_info *bi =
-        (struct spt_boot_info *)(w->mem + lowmem_pos);
+    struct spt_boot_info *bi = (struct spt_boot_info *)(w->mem + lowmem_pos);
     lowmem_pos += sizeof(struct spt_boot_info);
 
-    bi->mem_size   = w->mem_size;
+    bi->mem_size = w->mem_size;
     bi->kernel_end = p_end;
 
     /*
@@ -276,8 +276,7 @@ void wpar_run(struct wpar *w, uint64_t p_entry)
     abort(); /* wpar_launch() does not return */
 }
 
-static int handle_cmdarg(char *cmdarg,
-                         struct mft *mft __attribute__((unused)))
+static int handle_cmdarg(char *cmdarg, struct mft *mft __attribute__((unused)))
 {
     if (!strncmp("--x-exec-heap", cmdarg, 13)) {
         warnx("WARNING: The use of --x-exec-heap is dangerous and not"
@@ -289,7 +288,7 @@ static int handle_cmdarg(char *cmdarg,
 }
 
 static int setup(struct wpar *w __attribute__((unused)),
-                 struct mft   *mft __attribute__((unused)))
+                 struct mft *mft __attribute__((unused)))
 {
     /*
      * No seccomp policy to populate.  All confinement is provided by the
