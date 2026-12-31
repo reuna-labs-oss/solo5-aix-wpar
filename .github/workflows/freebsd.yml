@@ -23,7 +23,7 @@ jobs:
           prepare: |
             pkg install -y pkgconf gmake git sudo bash
           run: |
-            git config --global --add safe.directory /home/runner/work/solo5/solo5
+            git config --global --add safe.directory "$PWD"
             set -x
             ./configure.sh
             gmake
