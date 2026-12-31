@@ -145,8 +145,8 @@ static const uint8_t expected_pattern[4] = {0xde, 0xad, 0xbe, 0xef};
 
 static solo5_handle_t net_handle;
 static struct solo5_net_info net_info;
-static uint8_t ipaddr[4] = {0x0a, 0x00, 0x00, 0x02}; /* 10.0.0.2 */
-static uint8_t ipaddr_brd[4] = {0x0a, 0x00, 0x00, 0xff}; /* 10.0.0.255 */
+static uint8_t ipaddr[4] = {0xc0, 0x00, 0x02, 0x02}; /* 192.0.2.2 */
+static uint8_t ipaddr_brd[4] = {0xc0, 0x00, 0x02, 0xff}; /* 192.0.2.255 */
 static uint8_t ipaddr_brdall[4] = {0xff, 0xff, 0xff, 0xff};
 static uint8_t macaddr_brd[HLEN_ETHER] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
 
@@ -217,8 +217,10 @@ static bool handle_ip(uint8_t *buf)
     /*
      * ping(8) prepends a struct timeval to the ICMP data.
      * On 64-bit systems, struct timeval is 16 bytes (two longs).
+     * OpenBSD's ping seems to add 8 bytes of padding in addition to the
+     * struct timeval, skip that too.
      */
-    size_t timestamp_len = 16;
+    size_t timestamp_len = 16 + 8;
 
     if (icmp_len > ping_hdr + timestamp_len) {
         size_t payload_off = ping_hdr + timestamp_len;
@@ -292,7 +294,7 @@ int solo5_app_main(const struct solo5_start_info *si)
 
     send_garp();
 
-    puts("Serving ping on 10.0.0.2, verifying payload pattern 0xdeadbeef\n");
+    puts("Serving ping on 192.0.2.2, verifying payload pattern 0xdeadbeef\n");
     puts("Target: ");
     put_uint(TARGET_PINGS);
     puts(" verified packets\n");
