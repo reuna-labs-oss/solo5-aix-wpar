@@ -35,7 +35,7 @@
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#if defined(__aix__)
+#if defined(_AIX)
 #include <dirent.h>
 #endif
 
@@ -78,7 +78,7 @@ static int tap_fd_ifname(int fd, char *name, int *flags)
 #include <sys/socket.h>
 #include <net/if.h>
 
-#elif defined(__aix__)
+#elif defined(_AIX)
 
 /*
  * AIX TAP device specific.
@@ -99,10 +99,9 @@ static int tap_fd_ifname(int fd, char *name, int *flags)
 #include <net/if.h>
 
 /* Load the name of the net interface into (*name) from the device node. */
-static int tap_fd_ifname(int fd, char *name)
+static int tap_fd_ifname(int fd, char *name, int *flags)
 {
     struct stat st;
-    const char *dn;
 
     if (fstat(fd, &st) == -1)
         return -1;
@@ -134,7 +133,10 @@ static int tap_fd_ifname(int fd, char *name)
         if (stat(devpath, &ds) == 0 &&
             S_ISCHR(ds.st_mode) &&
             ds.st_rdev == st.st_rdev) {
-            strlcpy(name, de->d_name, IFNAMSIZ);
+            if (strlen(de->d_name) >= IFNAMSIZ)
+                break;
+            strcpy(name, de->d_name);
+            *flags = 0;
             closedir(dir);
             return 0;
         }
@@ -144,7 +146,7 @@ static int tap_fd_ifname(int fd, char *name)
     return -1;
 }
 
-#else /* !__linux__ && !__FreeBSD__ && !__OpenBSD__ && !__DragonFly__ && !__aix__ */
+#else /* !__linux__ && !__FreeBSD__ && !__OpenBSD__ && !__DragonFly__ && !_AIX */
 
 #error Unsupported target
 
@@ -383,7 +385,7 @@ int tap_attach_with_flags(const char *ifname, int *mtu, int extra)
     if (fd == -1)
         return -1;
 
-#elif defined(__aix__)
+#elif defined(_AIX)
 
     /*
      * AIX: open /dev/tapN directly.  The ethertap driver raises IFF_UP when
@@ -394,6 +396,7 @@ int tap_attach_with_flags(const char *ifname, int *mtu, int extra)
     if (!up)
         ;
 
+    assert(extra == 0);
     char devname[strlen(ifname) + 6];
 
     snprintf(devname, sizeof devname, "/dev/%s", ifname);

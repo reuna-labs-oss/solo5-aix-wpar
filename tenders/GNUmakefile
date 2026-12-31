@@ -34,7 +34,7 @@ else
 IO := common/tap_io.vnet.c
 endif
 
-ifneq ($(filter 1,$(CONFIG_HVT_TENDER) $(CONFIG_SPT_TENDER)),)
+ifneq ($(filter 1,$(CONFIG_HVT_TENDER) $(CONFIG_SPT_TENDER) $(CONFIG_WPAR_TENDER)),)
 
 common_LIB := common/libcommon.a
 common_SRCS := common/elf.c common/mft.c common/block_attach.c \

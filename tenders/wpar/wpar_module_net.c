@@ -42,7 +42,7 @@
  *
  * There is no /dev/net/tun universal device; each tap interface has its own
  * character device node at /dev/tapN.  tap_attach.c handles this in the
- * __aix__ branch.
+ * _AIX branch.
  *
  * The MTU is queried via SIOCGIFMTU exactly as on Linux and BSD.
  *
@@ -60,7 +60,7 @@
 #include <string.h>
 #include <poll.h>
 
-#ifdef __aix__
+#ifdef _AIX
 #include <net/if.h>
 #else
 #include <linux/if.h>

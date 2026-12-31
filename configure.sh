@@ -594,7 +594,7 @@ case ${TARGET_CC_MACHINE} in
             TARGET_CC_CFLAGS="${TARGET_CC_CFLAGS} -fuse-ld=bfd"
         fi
         ;;
-    AIX)
+    powerpc64-*aix*|ppc64-*aix*)
         # AIX uses the IBM XL C/C++ or open-source GCC toolchain.
         # The AIX linker (ld) does not support --build-id; we omit it.
         # -maix64 forces 64-bit mode; the bindings are built as 64-bit ELF

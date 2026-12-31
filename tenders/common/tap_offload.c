@@ -243,7 +243,7 @@ fail: {
 #endif
 }
 
-#elif defined(__DragonFly__)
+#elif defined(__DragonFly__) || defined(_AIX)
 
 static int os_hdr_enabled(int fd)
 {
