@@ -25,7 +25,10 @@
  * are unexpected input sections not named here, the result will probably not be
  * correct.
  */
-#if defined(SOLO5_STUB) || defined(SOLO5_SPT) || defined(SOLO5_HVT) \
+#if defined(SOLO5_SPT) && defined(SOLO5_TARGET_ppc64)
+/* AIX: must match SPT_GUEST_MIN_BASE in spt_abi.h. */
+TEXT_START = 0x30100000;
+#elif defined(SOLO5_STUB) || defined(SOLO5_SPT) || defined(SOLO5_HVT) \
   || defined(SOLO5_VIRTIO) || defined(SOLO5_XEN)
 TEXT_START = 0x100000;
 #elif defined(SOLO5_MUEN)

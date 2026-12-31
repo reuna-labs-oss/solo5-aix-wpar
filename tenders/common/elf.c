@@ -65,7 +65,7 @@
 #error Unsupported target
 #endif
 
-#if __BYTE_ORDER == __LITTLE_ENDIAN
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #define EI_DATA_TARGET ELFDATA2LSB
 #else
 #define EI_DATA_TARGET ELFDATA2MSB

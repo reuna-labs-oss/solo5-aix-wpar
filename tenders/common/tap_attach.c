@@ -26,7 +26,9 @@
 #include <err.h>
 #include <errno.h>
 #include <fcntl.h>
+#if !defined(_AIX)
 #include <ifaddrs.h>
+#endif
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -83,20 +85,45 @@ static int tap_fd_ifname(int fd, char *name, int *flags)
 /*
  * AIX TAP device specific.
  *
- * AIX does not have a universal /dev/net/tun device.  Each TAP interface
- * ("ethertap" pseudo-driver) has its own character device node at /dev/tapN.
- * The device is created by the administrator with:
+ * Each TAP interface has a device node /dev/tapN. Both are created by
  *
- *     mkdev -l tapN -c if -s tap -t ethertap
+ *     mkdev -c adapter -s pseudo -t tapent
  *
- * and then opened as /dev/tapN directly.  There is no TUNSETIFF ioctl; the
- * interface name is derived from the device node name.
- *
- * Interface liveness: AIX raises IFF_UP once open() is called (like FreeBSD),
- * so we do not require IFF_RUNNING to be set before open().
+ * and there is no TUNSETIFF: the interface has the name of the node.
  */
 #include <sys/socket.h>
 #include <net/if.h>
+
+/* There is no getifaddrs() on AIX 7.2. */
+static int tap_ioctl(unsigned long cmd, struct ifreq *req)
+{
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s == -1)
+        return -1;
+
+    int rc = ioctl(s, cmd, req);
+    int e = errno;
+    close(s);
+    errno = e;
+    return rc;
+}
+
+static int tap_get_flags(const char *ifname, struct ifreq *req)
+{
+    memset(req, 0, sizeof *req);
+    strncpy(req->ifr_name, ifname, IFNAMSIZ - 1);
+    return tap_ioctl(SIOCGIFFLAGS, req);
+}
+
+static int tap_set_up(const char *ifname)
+{
+    struct ifreq req;
+
+    if (tap_get_flags(ifname, &req) == -1)
+        return -1;
+    req.ifr_flags |= IFF_UP;
+    return tap_ioctl(SIOCSIFFLAGS, &req);
+}
 
 /* Load the name of the net interface into (*name) from the device node. */
 static int tap_fd_ifname(int fd, char *name, int *flags)
@@ -284,9 +311,19 @@ int tap_attach_with_flags(const char *ifname, int *mtu, int extra)
      * this then we get "create on open" behaviour on most systems which is not
      * what we want.
      */
+    int up = 0;
+
+#if defined(_AIX)
+    struct ifreq req;
+
+    if (tap_get_flags(ifname, &req) == -1) {
+        errno = ENOENT;
+        return -1;
+    }
+    up = req.ifr_flags & IFF_UP;
+#else
     struct ifaddrs *ifa, *ifp;
     int found = 0;
-    int up = 0;
 
     if (getifaddrs(&ifa) == -1)
         return -1;
@@ -304,6 +341,7 @@ int tap_attach_with_flags(const char *ifname, int *mtu, int extra)
         errno = ENOENT;
         return -1;
     }
+#endif
 
     int err;
     int flags = 0;
@@ -387,15 +425,6 @@ int tap_attach_with_flags(const char *ifname, int *mtu, int extra)
 
 #elif defined(_AIX)
 
-    /*
-     * AIX: open /dev/tapN directly.  The ethertap driver raises IFF_UP when
-     * the device is opened, so we do not require it to be up beforehand (same
-     * as FreeBSD).  The interface must already exist (mkdev was run by the
-     * administrator / container runtime).
-     */
-    if (!up)
-        ;
-
     assert(extra == 0);
     char devname[strlen(ifname) + 6];
 
@@ -403,6 +432,17 @@ int tap_attach_with_flags(const char *ifname, int *mtu, int extra)
     fd = open(devname, O_RDWR | O_NONBLOCK);
     if (fd == -1)
         return -1;
+
+    /*
+     * AIX takes the interface down whenever the device is closed, and opening
+     * it does not bring it up again.
+     */
+    if (!up && tap_set_up(ifname) == -1) {
+        err = errno;
+        close(fd);
+        errno = err;
+        return -1;
+    }
 
 #endif
 

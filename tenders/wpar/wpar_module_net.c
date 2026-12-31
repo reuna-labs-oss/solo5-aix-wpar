@@ -21,34 +21,9 @@
 /*
  * wpar_module_net.c: Network device module for the AIX WPAR tender.
  *
- * This module is a port of spt_module_net.c with the following changes:
- *
- *   - No seccomp rules to add; all I/O is permitted by the WPAR kmod policy.
- *   - epoll_ctl() is replaced by registering the TAP fd in the tender's
- *     pollfds[] array (struct wpar).  The unikernel receives the poll slot
- *     index as its "handle" via the manifest entry's hostfd; the fd stored
- *     in mft->e[i].b.hostfd is the real file descriptor used by poll(2).
- *
- * TAP on AIX
- * ----------
- * AIX provides TAP via the ethertap pseudo-driver.  A TAP interface named
- * "tapN" is created with:
- *
- *     mkdev -l tapN -c if -s tap -t ethertap
- *
- * and opened as:
- *
- *     fd = open("/dev/tapN", O_RDWR | O_NONBLOCK)
- *
- * There is no /dev/net/tun universal device; each tap interface has its own
- * character device node at /dev/tapN.  tap_attach.c handles this in the
- * _AIX branch.
- *
- * The MTU is queried via SIOCGIFMTU exactly as on Linux and BSD.
- *
- * The @<num> pre-existing fd syntax is supported for container runtimes
- * (e.g. the containerd WPAR shim) that open and pre-configure the TAP fd
- * before exec'ing the tender.
+ * This module is a port of spt_module_net.c, without the seccomp rules and the
+ * epoll set: the guest passes the file descriptors to poll() itself. See
+ * WPAR.md, "Networking".
  */
 
 #include <assert.h>
@@ -58,13 +33,8 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <poll.h>
 
-#ifdef _AIX
 #include <net/if.h>
-#else
-#include <linux/if.h>
-#endif
 
 #include "../common/tap_attach.h"
 #include "wpar.h"
@@ -129,7 +99,7 @@ static int handle_cmdarg(char *cmdarg, struct mft *mft)
     return 0;
 }
 
-static int setup(struct wpar *w, struct mft *mft)
+static int setup(struct wpar *w __attribute__((unused)), struct mft *mft)
 {
     if (!module_in_use)
         return 0;
@@ -149,30 +119,6 @@ static int setup(struct wpar *w, struct mft *mft)
         char no_mac[6] = {0};
         if (memcmp(mft->e[i].u.net_basic.mac, no_mac, sizeof no_mac) == 0)
             tap_attach_genmac(mft->e[i].u.net_basic.mac);
-
-        /*
-         * Register the TAP fd in the poll array so the unikernel can block on
-         * network I/O via poll(2).  The slot index (w->npollfds before the
-         * increment) is the value returned as data.u64 in the analogous epoll
-         * event; on AIX the unikernel receives it as the event "key" from
-         * poll(2).
-         *
-         * The manifest index i matches the solo5_handle_t, so the unikernel
-         * can map from handle → slot.  We store the slot index in e->b.hostfd
-         * for now (same as the fd, since poll() takes the actual fd — the
-         * unikernel binding on AIX calls poll() directly with fds it inherits).
-         */
-        if (w->npollfds >= WPAR_MAX_FDS + 1)
-            errx(1, "Too many network/block devices (max %d)", WPAR_MAX_FDS);
-
-        w->pollfds[w->npollfds].fd = fd;
-        w->pollfds[w->npollfds].events = POLLIN;
-        w->npollfds++;
-
-        /*
-         * No seccomp rules to add: all read()/write() calls are covered by
-         * the per-WPAR kmod bitmap installed by the containerd WPAR shim.
-         */
     }
 
     return 0;

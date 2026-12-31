@@ -491,9 +491,20 @@ case ${TARGET_CC_MACHINE} in
         TARGET_LD_MAX_PAGE_SIZE=0x10000
         CONFIG_SPT=1
         ;;
-    powerpc64-*aix*|ppc64-*aix*)
-        # AIX on 64-bit POWER.  The unikernel binding targets solo5-spt (same
-        # ABI); only the wpar tender is available on this host.
+    powerpc64-*linux*|ppc64-*linux*|powerpc64-*freebsd*)
+        # Guests for the wpar tender on AIX. They are ELF executables, which the
+        # AIX toolchain cannot produce, so use a big-endian ELFv2 cross compiler
+        # for another system. There are no other big-endian ppc64 hosts.
+        ${TARGET_CC} -dM -E - </dev/null | grep -q '^#define _CALL_ELF 2$' || \
+            die "${TARGET_CC} must use the ELFv2 ABI, try adding -mabi=elfv2"
+        # [Clang] For Linux on POWER the option to not use TLS for the stack
+        # protector, see below, is accepted but has no effect.
+        echo 'int g(char *); int f(void) { char b[64]; return g(b); }' | \
+            ${TARGET_CC} -mstack-protector-guard=global \
+                -fstack-protector-strong -x c -S -o - - 2>/dev/null | \
+            grep -q __stack_chk_guard || \
+            die "${TARGET_CC} uses TLS for the stack protector," \
+                "use GCC, or Clang with --target=powerpc64-unknown-freebsd"
         TARGET_ARCH=ppc64
         TARGET_LD_MAX_PAGE_SIZE=0x10000
         CONFIG_SPT=1
@@ -520,7 +531,7 @@ else
     TARGET_CC_CFLAGS="${TARGET_CC_CFLAGS} -nostdinc"
 fi
 case ${TARGET_CC_MACHINE} in
-    x86_64-*linux*|powerpc64le-*linux*|ppc64le-*linux*)
+    x86_64-*linux*|powerpc64*-*linux*|ppc64*-*linux*)
         # On x86_64 and PPC we need to ensure that TLS is not used for the
         # stack protector:
         # [GCC] -mstack-protector-guard=global is available from GCC 4.9.0.
@@ -593,15 +604,6 @@ case ${TARGET_CC_MACHINE} in
             #     /usr/libexec/binutils234/elf/ld.gold: internal error in data_size
             TARGET_CC_CFLAGS="${TARGET_CC_CFLAGS} -fuse-ld=bfd"
         fi
-        ;;
-    powerpc64-*aix*|ppc64-*aix*)
-        # AIX uses the IBM XL C/C++ or open-source GCC toolchain.
-        # The AIX linker (ld) does not support --build-id; we omit it.
-        # -maix64 forces 64-bit mode; the bindings are built as 64-bit ELF
-        # (XCOFF is not used — we produce ELF via GCC -Wl,-belf).
-        TARGET_LD="${TARGET_LD:-ld}"
-        TARGET_OBJCOPY="${TARGET_OBJCOPY:-objcopy}"
-        TARGET_CC_LDFLAGS="-maix64 -Wl,-belf"
         ;;
     *)
         die "Unsupported target system: ${TARGET_CC_MACHINE}"

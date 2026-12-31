@@ -148,13 +148,14 @@ endif # CONFIG_SPT_TENDER
 
 ifdef CONFIG_WPAR_TENDER
 
-# AIX WPAR tender: no seccomp, poll(2) replaces epoll, SIGALRM replaces timerfd.
-# No extra CFLAGS or LDLIBS needed — confinement is provided by the kmod bitmap.
+# AIX lacks <err.h> and <elf.h>.
+HOSTCPPFLAGS += -I$(TOPDIR)/tenders/common/aix
+HOSTLDLIBS += -Wl,-bI:$(TOPDIR)/tenders/wpar/wpar.imp
 
-wpar_SRCS := wpar/wpar_main.c wpar/wpar_core.c wpar/wpar_launch_ppc64.S \
+wpar_SRCS := wpar/wpar_main.c wpar/wpar_core.c \
     wpar/wpar_module_net.c wpar/wpar_module_block.c
 
-wpar_OBJS := $(patsubst %.c,%.o,$(patsubst %.S,%.o,$(wpar_SRCS)))
+wpar_OBJS := $(patsubst %.c,%.o,$(wpar_SRCS))
 
 wpar/solo5-wpar: $(wpar_OBJS) $(common_LIB)
 	$(HOSTLINK)
