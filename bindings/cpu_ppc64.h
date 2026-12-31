@@ -45,7 +45,8 @@ static inline uint64_t cpu_cntvct(void)
 
 static inline void cpu_set_tls_base(uint64_t base)
 {
-    __asm__ __volatile("mr 13, %0\n" : : "a"(base) : "r13");
+    /* r13 is reserved by the ABI, so it must not be listed as clobbered. */
+    __asm__ __volatile("mr 13, %0\n" : : "r"(base));
 }
 
 #endif /* !ASM_FILE */

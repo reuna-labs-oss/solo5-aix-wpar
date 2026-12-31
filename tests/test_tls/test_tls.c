@@ -29,10 +29,11 @@ static void puts(const char *s)
     solo5_console_write(s, strlen(s));
 }
 
-/* This just stub a libc malloc setup with a limited 64k heap.
+/* This just stub a libc malloc setup with a limited heap, enough for two TLS
+ * blocks: solo5.lds pads .tdata to the page size, which may be 64k.
  * This does not guard heap overwritting on stack, it's just a testfile.
  */
-#define heap_size 65536
+#define heap_size (2 * 65536 + 4096)
 static uint8_t heap[heap_size];
 static uintptr_t heap_top = (uintptr_t)&heap;
 
