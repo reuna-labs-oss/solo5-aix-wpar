@@ -26,7 +26,9 @@
 #include <err.h>
 #include <errno.h>
 #include <fcntl.h>
+#if !defined(_AIX)
 #include <ifaddrs.h>
+#endif
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -35,7 +37,7 @@
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#if defined(__aix__)
+#if defined(_AIX)
 #include <dirent.h>
 #endif
 
@@ -51,7 +53,7 @@
 #include <linux/sockios.h>
 
 /* Load the name of the net interface into (*name) */
-static int tap_fd_ifname(int fd, char *name)
+static int tap_fd_ifname(int fd, char *name, int *flags)
 {
     struct ifreq ifr;
 
@@ -65,6 +67,7 @@ static int tap_fd_ifname(int fd, char *name)
     }
     memcpy(name, ifr.ifr_name, IFNAMSIZ);
     name[IFNAMSIZ - 1] = '\0';
+    *flags = ifr.ifr_flags;
     return 0;
 }
 
@@ -77,31 +80,55 @@ static int tap_fd_ifname(int fd, char *name)
 #include <sys/socket.h>
 #include <net/if.h>
 
-#elif defined(__aix__)
+#elif defined(_AIX)
 
 /*
  * AIX TAP device specific.
  *
- * AIX does not have a universal /dev/net/tun device.  Each TAP interface
- * ("ethertap" pseudo-driver) has its own character device node at /dev/tapN.
- * The device is created by the administrator with:
+ * Each TAP interface has a device node /dev/tapN. Both are created by
  *
- *     mkdev -l tapN -c if -s tap -t ethertap
+ *     mkdev -c adapter -s pseudo -t tapent
  *
- * and then opened as /dev/tapN directly.  There is no TUNSETIFF ioctl; the
- * interface name is derived from the device node name.
- *
- * Interface liveness: AIX raises IFF_UP once open() is called (like FreeBSD),
- * so we do not require IFF_RUNNING to be set before open().
+ * and there is no TUNSETIFF: the interface has the name of the node.
  */
 #include <sys/socket.h>
 #include <net/if.h>
 
+/* There is no getifaddrs() on AIX 7.2. */
+static int tap_ioctl(unsigned long cmd, struct ifreq *req)
+{
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s == -1)
+        return -1;
+
+    int rc = ioctl(s, cmd, req);
+    int e = errno;
+    close(s);
+    errno = e;
+    return rc;
+}
+
+static int tap_get_flags(const char *ifname, struct ifreq *req)
+{
+    memset(req, 0, sizeof *req);
+    strncpy(req->ifr_name, ifname, IFNAMSIZ - 1);
+    return tap_ioctl(SIOCGIFFLAGS, req);
+}
+
+static int tap_set_up(const char *ifname)
+{
+    struct ifreq req;
+
+    if (tap_get_flags(ifname, &req) == -1)
+        return -1;
+    req.ifr_flags |= IFF_UP;
+    return tap_ioctl(SIOCSIFFLAGS, &req);
+}
+
 /* Load the name of the net interface into (*name) from the device node. */
-static int tap_fd_ifname(int fd, char *name)
+static int tap_fd_ifname(int fd, char *name, int *flags)
 {
     struct stat st;
-    const char *dn;
 
     if (fstat(fd, &st) == -1)
         return -1;
@@ -129,10 +156,12 @@ static int tap_fd_ifname(int fd, char *name)
         char devpath[PATH_MAX];
         snprintf(devpath, sizeof(devpath), "/dev/%s", de->d_name);
         struct stat ds;
-        if (stat(devpath, &ds) == 0 &&
-            S_ISCHR(ds.st_mode) &&
+        if (stat(devpath, &ds) == 0 && S_ISCHR(ds.st_mode) &&
             ds.st_rdev == st.st_rdev) {
-            strlcpy(name, de->d_name, IFNAMSIZ);
+            if (strlen(de->d_name) >= IFNAMSIZ)
+                break;
+            strcpy(name, de->d_name);
+            *flags = 0;
             closedir(dir);
             return 0;
         }
@@ -142,7 +171,8 @@ static int tap_fd_ifname(int fd, char *name)
     return -1;
 }
 
-#else /* !__linux__ && !__FreeBSD__ && !__OpenBSD__ && !__DragonFly__ && !__aix__ */
+#else /* !__linux__ && !__FreeBSD__ && !__OpenBSD__ && !__DragonFly__ && !_AIX \
+       */
 
 #error Unsupported target
 
@@ -153,7 +183,7 @@ static int tap_fd_ifname(int fd, char *name)
 #include <sys/stat.h>
 
 /* Load the name of the net interface into (*name) */
-static int tap_fd_ifname(int fd, char *name)
+static int tap_fd_ifname(int fd, char *name, int *flags)
 {
     struct stat st;
     const char *dn;
@@ -172,12 +202,13 @@ static int tap_fd_ifname(int fd, char *name)
     }
 
     strlcpy(name, dn, IFNAMSIZ);
+    *flags = 0;
     return 0;
 }
 
 #endif
 
-static int tap_configure(const char *ifname, int *mtu)
+static int tap_configure(int fd, const char *ifname, int *mtu, int extra)
 {
     struct ifreq ifr;
     int sock;
@@ -200,7 +231,8 @@ static int tap_configure(const char *ifname, int *mtu)
 
 #if defined(__linux__)
     /*
-     * Disable GRO/GSO offloads on the TAP interface.
+     * Disable GRO/GSO offloads on the TAP interface only if the user does not
+     * set IFF_VNET_HDR.
      *
      * Without IFF_VNET_HDR, the kernel can still deliver GRO-aggregated frames
      * (up to 64KB) via read() on the TAP fd. The guest reads with buffer of at
@@ -210,7 +242,9 @@ static int tap_configure(const char *ifname, int *mtu)
      *
      * Equivalent to: ethtool -K <iface> gro off gso off
      */
-    {
+    if (!(extra & IFF_VNET_HDR)) {
+        if (ioctl(fd, TUNSETOFFLOAD, 0) == -1)
+            goto fail;
         static const uint32_t cmds[] = {ETHTOOL_SGRO, ETHTOOL_SGSO};
         for (unsigned i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {
             struct ethtool_value eval;
@@ -236,7 +270,7 @@ fail: {
     return -1;
 }
 
-int tap_attach(const char *ifname, int *mtu)
+int tap_attach_with_flags(const char *ifname, int *mtu, int extra)
 {
     int fd;
 
@@ -247,6 +281,7 @@ int tap_attach(const char *ifname, int *mtu)
     if (ifname[0] == '@') {
         char name[IFNAMSIZ];
         char *endp;
+        int flags;
         long int maybe_fd = strtol(&ifname[1], &endp, 10);
         if (*endp != 0 /* Invalid character at (*endp)? */
             || endp == &ifname[1] /* Empty string? */)
@@ -259,9 +294,9 @@ int tap_attach(const char *ifname, int *mtu)
         fd = (int)maybe_fd;
         if (fcntl(fd, F_SETFL, O_NONBLOCK) == -1)
             return -1;
-        if (tap_fd_ifname(fd, name) == -1)
+        if (tap_fd_ifname(fd, name, &flags) == -1)
             return -1;
-        if (tap_configure(name, mtu) == -1)
+        if (tap_configure(fd, name, mtu, flags) == -1)
             return -1;
 
         return fd;
@@ -275,9 +310,19 @@ int tap_attach(const char *ifname, int *mtu)
      * this then we get "create on open" behaviour on most systems which is not
      * what we want.
      */
+    int up = 0;
+
+#if defined(_AIX)
+    struct ifreq req;
+
+    if (tap_get_flags(ifname, &req) == -1) {
+        errno = ENOENT;
+        return -1;
+    }
+    up = req.ifr_flags & IFF_UP;
+#else
     struct ifaddrs *ifa, *ifp;
     int found = 0;
-    int up = 0;
 
     if (getifaddrs(&ifa) == -1)
         return -1;
@@ -295,8 +340,10 @@ int tap_attach(const char *ifname, int *mtu)
         errno = ENOENT;
         return -1;
     }
+#endif
 
     int err;
+    int flags = 0;
 
 #if defined(__linux__)
     struct ifreq ifr;
@@ -317,7 +364,7 @@ int tap_attach(const char *ifname, int *mtu)
     /*
      * TODO: IFF_NO_PI may silently truncate packets on read().
      */
-    ifr.ifr_flags = IFF_TAP | IFF_NO_PI;
+    ifr.ifr_flags = IFF_TAP | IFF_NO_PI | extra;
     strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
 
     /*
@@ -341,6 +388,8 @@ int tap_attach(const char *ifname, int *mtu)
         return -1;
     }
 
+    flags = ifr.ifr_flags;
+
 #elif defined(__FreeBSD__) || defined(__DragonFly__)
 
     /*
@@ -350,6 +399,7 @@ int tap_attach(const char *ifname, int *mtu)
     if (!up)
         ;
 
+    assert(extra == 0);
     char devname[strlen(ifname) + 6];
 
     snprintf(devname, sizeof devname, "/dev/%s", ifname);
@@ -364,6 +414,7 @@ int tap_attach(const char *ifname, int *mtu)
         return -1;
     }
 
+    assert(extra == 0);
     char devname[strlen(ifname) + 6];
 
     snprintf(devname, sizeof devname, "/dev/%s", ifname);
@@ -371,27 +422,30 @@ int tap_attach(const char *ifname, int *mtu)
     if (fd == -1)
         return -1;
 
-#elif defined(__aix__)
+#elif defined(_AIX)
+
+    assert(extra == 0);
+    char devname[strlen(ifname) + 6];
+
+    snprintf(devname, sizeof devname, "/dev/%s", ifname);
+    fd = open(devname, O_RDWR | O_NONBLOCK);
+    if (fd == -1)
+        return -1;
 
     /*
-     * AIX: open /dev/tapN directly.  The ethertap driver raises IFF_UP when
-     * the device is opened, so we do not require it to be up beforehand (same
-     * as FreeBSD).  The interface must already exist (mkdev was run by the
-     * administrator / container runtime).
+     * AIX takes the interface down whenever the device is closed, and opening
+     * it does not bring it up again.
      */
-    if (!up)
-        ;
-
-    char devname[strlen(ifname) + 6];
-
-    snprintf(devname, sizeof devname, "/dev/%s", ifname);
-    fd = open(devname, O_RDWR | O_NONBLOCK);
-    if (fd == -1)
+    if (!up && tap_set_up(ifname) == -1) {
+        err = errno;
+        close(fd);
+        errno = err;
         return -1;
+    }
 
 #endif
 
-    if (tap_configure(ifname, mtu) == -1) {
+    if (tap_configure(fd, ifname, mtu, flags) == -1) {
         err = errno;
         close(fd);
         errno = err;
@@ -399,6 +453,11 @@ int tap_attach(const char *ifname, int *mtu)
     }
 
     return fd;
+}
+
+int tap_attach(const char *ifname, int *mtu)
+{
+    return tap_attach_with_flags(ifname, mtu, 0);
 }
 
 void tap_attach_genmac(uint8_t *mac)

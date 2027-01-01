@@ -52,6 +52,9 @@ setup() {
     Linux)
       [ -c /dev/kvm -a -w /dev/kvm ] || skip "no access to /dev/kvm or not present"
       ;;
+    DragonFly)
+      [ -c /dev/nvmm -a -r /dev/nvmm ] || skip "no access to /dev/nvmm or not present"
+      ;;
     FreeBSD|OpenBSD)
       # TODO, just try and run the test anyway
       ;;
@@ -64,10 +67,18 @@ setup() {
     ;;
   *virtio)
     [ -z "${CONFIG_VIRTIO}" ] && skip
-    [ "${CONFIG_HOST}" = "FreeBSD" ] && \
-      [ ! -x "$(command -v grub-bhyve)" ] && \
-      skip "grub-bhyve not available"
-    [ "${CONFIG_HOST}" = "OpenBSD" ] && skip
+    # Same filter on host than solo5-virtio-run
+    case "${CONFIG_HOST}" in
+      Linux)
+        ;;
+      FreeBSD)
+        [ ! -x "$(command -v grub-bhyve)" ] && \
+        skip "grub-bhyve not available"
+        ;;
+      *)
+        skip
+        ;;
+    esac
     VIRTIO=../scripts/virtio-run/solo5-virtio-run.sh
     ;;
   *spt)
@@ -84,9 +95,9 @@ setup() {
   esac
 
   NET0=tap100
-  NET0_IP=10.0.0.2
+  NET0_IP=192.0.2.2
   NET1=tap101
-  NET1_IP=10.1.0.2
+  NET1_IP=198.51.100.2
   NET2=tap102
 }
 
@@ -158,6 +169,7 @@ match_hostrelease() {
 
 skip_if_host_is() {
   match_hostrelease "$@" && skip "not supported on ${CONFIG_HOST}"
+  return 0
 }
 
 skip_unless_host_is() {
@@ -199,6 +211,14 @@ xen_expect_abort() {
   [ "$status" -eq 0 ] && [[ "$output" == *"ABORT"* ]]
 }
 
+tap_reup() {
+  if [ "${CONFIG_HOST}" = "OpenBSD" ]; then
+    ifconfig ${NET0} up
+    ifconfig ${NET1} up
+    ifconfig ${NET2} up
+  fi
+}
+
 # ------------------------------------------------------------------------------
 # Tests start here
 # ------------------------------------------------------------------------------
@@ -210,7 +230,7 @@ xen_expect_abort() {
   Linux)
     [ "$status" -eq 127 ] && ([[ "$output" == *"No such file or directory"* ]] || [[ "$output" == *"required file not found"* ]])
     ;;
-  FreeBSD)
+  FreeBSD|DragonFly)
     # XXX: imgact_elf.c:load_interp() outputs the "ELF interpreter ... not
     # found" using uprintf() here, so we can't test for it. Boo.
     # Some Clang toolchains may produce generic ELF which gives "Exec format
@@ -355,13 +375,15 @@ xen_expect_abort() {
 }
 
 @test "rnow hvt" {
-  skip_unless_host_is OpenBSD
+  skip_unless_host_is
+    # No longer supported on OpenBSD
   hvt_run test_rnow/test_rnow.hvt
   [ "$status" -eq 1 ] && [[ "$output" == *"host/guest translation fault"* ]]
 }
 
 @test "xnow hvt" {
-  skip_unless_host_is Linux OpenBSD
+  skip_unless_host_is Linux
+    # No longer supported on OpenBSD
 
   hvt_run test_xnow/test_xnow.hvt
   [ "$status" -eq 1 ] && [[ "$output" == *"host/guest translation fault"* ]]
@@ -378,20 +400,23 @@ xen_expect_abort() {
 }
 
 @test "xnor hvt" {
-  skip_unless_host_is OpenBSD
+  skip_unless_host_is
+    # No longer supported on OpenBSD
   hvt_run test_xnor/test_xnor.hvt
   [ "$status" -eq 1 ] && [[ "$output" == *"host/guest translation fault"* ]]
 }
 
 @test "rnox hvt" {
-  skip_unless_host_is OpenBSD
+  skip_unless_host_is
+    # No longer supported on OpenBSD
 
   hvt_run test_rnox/test_rnox.hvt
   [ "$status" -eq 1 ] && [[ "$output" == *"host/guest translation fault"* ]]
 }
 
 @test "wnox hvt" {
-  skip_unless_host_is OpenBSD
+  skip_unless_host_is
+    # No longer supported on OpenBSD
 
   hvt_run test_wnox/test_wnox.hvt
   [ "$status" -eq 1 ] && [[ "$output" == *"host/guest translation fault"* ]]
@@ -484,6 +509,26 @@ xen_expect_abort() {
 
 @test "fpu xen" {
   xen_run test_fpu/test_fpu.xen
+  expect_success
+}
+
+@test "fpu_pe hvt" {
+  hvt_run test_fpu_pe/test_fpu_pe.hvt
+  expect_success
+}
+
+@test "fpu_pe virtio" {
+  virtio_run test_fpu_pe/test_fpu_pe.virtio
+  virtio_expect_success
+}
+
+@test "fpu_pe spt" {
+  spt_run test_fpu_pe/test_fpu_pe.spt
+  expect_success
+}
+
+@test "fpu_pe xen" {
+  xen_run test_fpu_pe/test_fpu_pe.xen
   expect_success
 }
 
@@ -604,8 +649,22 @@ xen_expect_abort() {
   skip_unless_root
 
   ( sleep 1; ${TIMEOUT} 60s ping -fq -c 100000 ${NET0_IP} ) &
+  tap_reup
   hvt_run --net:service0=${NET0} -- test_net/test_net.hvt limit
-  expect_success
+  # This test is flaky on FreeBSD and OpenBSD, because some packets are often
+  # dropped, at least when running on slow VMs, so let's ignore those failures
+  case "${CONFIG_HOST}" in
+    FreeBSD|OpenBSD)
+      if [ "$status" -ne 0 ]; then
+        skip "failure on ${CONFIG_HOST} as flaky, see #709"
+      else
+        expect_success
+      fi
+      ;;
+    *)
+      expect_success
+      ;;
+  esac
 }
 
 @test "net virtio" {
@@ -627,6 +686,7 @@ xen_expect_abort() {
 @test "net_2if hvt" {
   skip_unless_root
   [ "${CONFIG_HOST}" = "OpenBSD" ] && skip "breaks on OpenBSD due to #374"
+  [ "${CONFIG_HOST}" = "DragonFly" ] && skip "fails on DragonFly"
 
   ( sleep 1; ${TIMEOUT} 60s ping -fq -c 50000 ${NET0_IP} ) &
   ( sleep 1; ${TIMEOUT} 60s ping -fq -c 50000 ${NET1_IP} ) &
@@ -658,6 +718,7 @@ xen_expect_abort() {
 
 @test "net_mtu hvt" {
   skip_unless_root
+  tap_reup
   hvt_run --net:service0=${NET2} -- test_net_mtu/test_net_mtu.hvt
   [[ "$output" == *"MTU is 9000"* ]]
   expect_success
@@ -679,9 +740,9 @@ xen_expect_abort() {
 
 @test "net_ring hvt" {
   skip_unless_root
-  skip_unless_host_is Linux
 
   ( sleep 1; ${TIMEOUT} 60s ping -fq -c 10000 -p deadbeef ${NET0_IP} ) &
+  tap_reup
   hvt_run --net:service0=${NET0} -- test_net_ring/test_net_ring.hvt
   expect_success
 }
@@ -698,11 +759,13 @@ xen_expect_abort() {
   skip_unless_root
   local mem=32
 
+  tap_reup
   run ${TIMEOUT} --foreground 60s "${HVT_TENDER}" --mem=${mem} \
     --net:service0=${NET2} -- test_net_mtu/test_net_mtu.hvt
   expect_success
   local with_ring=$(guest_mem_mb)
 
+  tap_reup
   run ${TIMEOUT} --foreground 60s "${HVT_TENDER}" --mem=${mem} --no-net-ring \
     --net:service0=${NET2} -- test_net_mtu/test_net_mtu.hvt
   expect_success

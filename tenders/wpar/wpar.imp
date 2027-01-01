@@ -1,0 +1,4 @@
+#!/unix
+* System calls that libc.a imports but does not export; see wpar_core.c.
+_clock_gettime syscall3264
+_poll syscall3264

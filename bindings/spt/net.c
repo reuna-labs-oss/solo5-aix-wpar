@@ -21,13 +21,16 @@
 #include "bindings.h"
 
 static const struct mft *mft;
+#ifndef SPT_ABI_AIX
 static int epollfd;
 static int npollfds;
 static int timerfd;
+#endif
 
 void net_init(struct spt_boot_info *bi)
 {
     mft = bi->mft;
+#ifndef SPT_ABI_AIX
     epollfd = bi->epollfd;
     timerfd = bi->timerfd;
 
@@ -36,6 +39,7 @@ void net_init(struct spt_boot_info *bi)
         if (mft->e[i].type == MFT_DEV_NET_BASIC)
             npollfds++;
     }
+#endif
 }
 
 solo5_result_t solo5_net_acquire(const char *name, solo5_handle_t *handle,
@@ -50,6 +54,8 @@ solo5_result_t solo5_net_acquire(const char *name, solo5_handle_t *handle,
 
     *handle = index;
     info->mtu = e->u.net_basic.mtu;
+    info->offloads = 0;
+    info->max_frame = info->mtu + SOLO5_NET_HLEN;
     memcpy(info->mac_address, e->u.net_basic.mac, sizeof info->mac_address);
     return SOLO5_R_OK;
 }
@@ -86,6 +92,55 @@ solo5_result_t solo5_net_write(solo5_handle_t handle, const uint8_t *buf,
 
     return (nbytes == (int)size) ? SOLO5_R_OK : SOLO5_R_EUNSPEC;
 }
+
+#ifdef SPT_ABI_AIX
+
+/*
+ * AIX has neither epoll nor timerfd. poll() takes a relative timeout in
+ * milliseconds, so round up in order to never return before the deadline, and
+ * check the clock again when it times out.
+ */
+void solo5_yield(solo5_time_t deadline, solo5_handle_set_t *ready_set)
+{
+    struct sys_pollfd fds[MFT_MAX_ENTRIES];
+    unsigned handles[MFT_MAX_ENTRIES];
+    solo5_handle_set_t tmp_ready_set = 0;
+    int nfds = 0;
+
+    for (unsigned i = 0; i != mft->entries; i++) {
+        if (mft->e[i].type != MFT_DEV_NET_BASIC || !mft->e[i].attached)
+            continue;
+        fds[nfds].fd = mft->e[i].b.hostfd;
+        fds[nfds].events = SYS_POLLIN;
+        fds[nfds].revents = 0;
+        handles[nfds++] = i;
+    }
+
+    for (;;) {
+        solo5_time_t now = solo5_clock_monotonic();
+        uint64_t ms = 0;
+        if (deadline > now)
+            ms = (deadline - now + 999999ULL) / 1000000ULL;
+        if (ms > INT32_MAX)
+            ms = INT32_MAX;
+
+        long rc = sys_poll(fds, nfds, ms);
+        assert(rc >= 0 || rc == SYS_EINTR || rc == SYS_EAGAIN);
+        if (rc > 0) {
+            for (int i = 0; i < nfds; i++)
+                if (fds[i].revents)
+                    tmp_ready_set |= 1ULL << handles[i];
+            break;
+        }
+        if (rc == 0 && solo5_clock_monotonic() >= deadline)
+            break;
+    }
+
+    if (ready_set != NULL)
+        *ready_set = tmp_ready_set;
+}
+
+#else /* !SPT_ABI_AIX */
 
 void solo5_yield(solo5_time_t deadline, solo5_handle_set_t *ready_set)
 {
@@ -134,3 +189,5 @@ void solo5_yield(solo5_time_t deadline, solo5_handle_set_t *ready_set)
     if (ready_set != NULL)
         *ready_set = tmp_ready_set;
 }
+
+#endif /* SPT_ABI_AIX */

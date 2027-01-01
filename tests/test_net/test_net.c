@@ -117,7 +117,11 @@ static uint16_t checksum(uint16_t *addr, size_t count)
 
 static uint16_t htons(uint16_t x)
 {
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    return x;
+#else
     return (x << 8) + (x >> 8);
+#endif
 }
 
 static void tohexs(char *dst, uint8_t *src, size_t size)
@@ -141,13 +145,13 @@ struct netif {
 
 struct netif ni[] = {
     {
-        .ipaddr = {0x0a, 0x00, 0x00, 0x02}, /* 10.0.0.2 */
-        .ipaddr_brdnet = {0x0a, 0x00, 0x00, 0xff} /* 10.0.0.255 */
+        .ipaddr = {0xc0, 0x00, 0x02, 0x02}, /* 192.0.2.2 */
+        .ipaddr_brdnet = {0xc0, 0x00, 0x02, 0xff} /* 192.0.2.255 */
     },
 #ifdef TWO_INTERFACES
     {
-        .ipaddr = {0x0a, 0x01, 0x00, 0x02}, /* 10.1.0.2 */
-        .ipaddr_brdnet = {0x0a, 0x01, 0x00, 0xff} /* 10.1.0.255 */
+        .ipaddr = {0xc6, 0x33, 0x64, 0x02}, /* 198.51.100.2 */
+        .ipaddr_brdnet = {0xc6, 0x33, 0x64, 0xff} /* 198.51.100.255 */
     }
 #endif
 };
@@ -203,7 +207,9 @@ static bool handle_ip(int ifindex, uint8_t *buf)
     if (p->ip.version_ihl != 0x45)
         return false; /* we don't support IPv6, yet :-) */
 
-    if (p->ip.type != 0x00)
+    /* Ignore the Explicit Congestion Notification bits, which might be set as
+     * the test will ping-flood the unikernel */
+    if ((p->ip.type & 0xc) != 0x00)
         return false;
 
     if (p->ip.proto != 0x01)
@@ -243,6 +249,8 @@ static bool handle_ip(int ifindex, uint8_t *buf)
         checksum((uint16_t *)&p->ping, htons(p->ip.length) - sizeof(struct ip));
 
     n_pings_received++;
+    if (n_pings_received % 10000 == 0)
+        puts("Received 10000 ping packets\n");
     return true;
 }
 
@@ -337,7 +345,7 @@ static bool ping_serve(void)
 
     char macaddr_s[(HLEN_ETHER * 2) + 1];
     tohexs(macaddr_s, ni[0].info.mac_address, HLEN_ETHER);
-    xputs(0, "Serving ping on 10.0.0.2, with MAC: ");
+    xputs(0, "Serving ping on 192.0.2.2, with MAC: ");
     puts(macaddr_s);
     puts("\n");
 
@@ -345,7 +353,7 @@ static bool ping_serve(void)
 
 #ifdef TWO_INTERFACES
     tohexs(macaddr_s, ni[1].info.mac_address, HLEN_ETHER);
-    xputs(1, "Serving ping on 10.1.0.2, with MAC: ");
+    xputs(1, "Serving ping on 198.51.100.2, with MAC: ");
     puts(macaddr_s);
     puts("\n");
 

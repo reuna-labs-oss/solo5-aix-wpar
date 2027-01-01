@@ -26,6 +26,41 @@ static void puts(const char *s)
     solo5_console_write(s, strlen(s));
 }
 
+#if defined(__powerpc64__) && defined(__BIG_ENDIAN__)
+/*
+ * AIX assigns system call numbers when the kernel is built, so get the one to
+ * try from the command line: "NUMBER PATH" calls NUMBER(PATH, O_CREAT |
+ * O_WRONLY, 0644). With the number of kopen, PATH shows if the call was made.
+ */
+static void aix_syscall(const char *cmdline)
+{
+    register long r2 __asm__("r8") = 0;
+    register const char *r3 __asm__("r3");
+    register long r4 __asm__("r4") = 0x101;
+    register long r5 __asm__("r5") = 0644;
+
+    while (*cmdline >= '0' && *cmdline <= '9')
+        r2 = r2 * 10 + *cmdline++ - '0';
+    if (*cmdline == ' ')
+        cmdline++;
+    r3 = cmdline;
+
+    __asm__ __volatile__("mr 31, 2\n\t"
+                         "mr 2, 8\n\t"
+                         "bl 1f\n\t"
+                         "b 2f\n"
+                         "1:\n\t"
+                         "crorc 6, 6, 6\n\t"
+                         "sc\n"
+                         "2:\n\t"
+                         "mr 2, 31"
+                         : "+r"(r2), "+r"(r3), "+r"(r4), "+r"(r5)
+                         :
+                         : "r0", "r6", "r7", "r9", "r10", "r11", "r12", "r31",
+                           "lr", "ctr", "xer", "cc", "memory");
+}
+#endif
+
 int solo5_app_main(const struct solo5_start_info *si __attribute__((unused)))
 {
     puts("\n**** Solo5 standalone test_seccomp ****\n\n");
@@ -49,6 +84,13 @@ int solo5_app_main(const struct solo5_start_info *si __attribute__((unused)))
                          : "=r"(x0)
                          : "r"(x8), "r"(x1)
                          : "cc", "memory");
+#elif defined(__powerpc64__) && defined(__BIG_ENDIAN__)
+    /*
+     * More than once, in case the tender stops the first one but is too slow to
+     * kill us before the second.
+     */
+    for (int i = 0; i < 100; i++)
+        aix_syscall(si->cmdline);
 #elif defined(__powerpc__)
     register long r0 __asm__("r0") = 41;
     register long r3 __asm__("r3") = 0;

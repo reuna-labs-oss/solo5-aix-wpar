@@ -28,11 +28,17 @@ all_TARGETS :=
 .SUFFIXES:
 $(V).SILENT:	
 
-ifneq ($(filter 1,$(CONFIG_HVT_TENDER) $(CONFIG_SPT_TENDER)),)
+ifeq ($(CONFIG_HOST), OpenBSD)
+IO := common/tap_io.obsd.c
+else
+IO := common/tap_io.vnet.c
+endif
+
+ifneq ($(filter 1,$(CONFIG_HVT_TENDER) $(CONFIG_SPT_TENDER) $(CONFIG_WPAR_TENDER)),)
 
 common_LIB := common/libcommon.a
 common_SRCS := common/elf.c common/mft.c common/block_attach.c \
-    common/tap_attach.c
+    common/tap_attach.c common/tap_frame.c common/tap_offload.c $(IO)
 common_OBJS := $(patsubst %.c,%.o,$(common_SRCS))
 
 $(common_LIB): $(common_OBJS)
@@ -142,13 +148,14 @@ endif # CONFIG_SPT_TENDER
 
 ifdef CONFIG_WPAR_TENDER
 
-# AIX WPAR tender: no seccomp, poll(2) replaces epoll, SIGALRM replaces timerfd.
-# No extra CFLAGS or LDLIBS needed — confinement is provided by the kmod bitmap.
+# AIX lacks <err.h> and <elf.h>.
+HOSTCPPFLAGS += -I$(TOPDIR)/tenders/common/aix
+HOSTLDLIBS += -Wl,-bI:$(TOPDIR)/tenders/wpar/wpar.imp
 
-wpar_SRCS := wpar/wpar_main.c wpar/wpar_core.c wpar/wpar_launch_ppc64.S \
+wpar_SRCS := wpar/wpar_main.c wpar/wpar_core.c wpar/wpar_confine.c \
     wpar/wpar_module_net.c wpar/wpar_module_block.c
 
-wpar_OBJS := $(patsubst %.c,%.o,$(patsubst %.S,%.o,$(wpar_SRCS)))
+wpar_OBJS := $(patsubst %.c,%.o,$(wpar_SRCS))
 
 wpar/solo5-wpar: $(wpar_OBJS) $(common_LIB)
 	$(HOSTLINK)
