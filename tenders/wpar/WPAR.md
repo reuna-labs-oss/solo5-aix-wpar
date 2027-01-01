@@ -1,236 +1,125 @@
-# Solo5 WPAR Tender — Design Notes
+# The Solo5 WPAR tender
 
-The `solo5-wpar` tender is the AIX Workload Partition (WPAR) port of Solo5's
-[spt (Secure Process Tender)](../spt/). It runs a unikernel built for the
-`solo5-spt` ABI as a plain AIX process inside an already-running WPAR, reusing
-the spt guest/tender ABI verbatim and replacing Linux-specific mechanisms with
-their AIX equivalents.
+`solo5-wpar` is a port of the [spt tender](../spt/) to AIX. It runs a
+`solo5-spt` unikernel as an ordinary AIX process, normally inside a Workload
+Partition (WPAR).
 
----
+## Status
 
-## Architecture overview
-
-```
- containerd WPAR shim
-       │
-       │  mkwpar / startwpar
-       │  installs kmod syscall bitmap
-       │  creates TAP interface
-       ▼
-  solo5-wpar (this tender, inside the WPAR)
-       │
-       │  mmap()  — guest memory at [SPT_HOST_MEM_BASE, mem_size)
-       │  poll()  — replaces epoll_wait
-       │  SIGALRM — replaces timerfd
-       │  read()/write() on /dev/tapN — network I/O
-       │  pread()/pwrite() on image file — block I/O
-       ▼
-  unikernel (solo5-spt ELF)
-```
-
----
+Tested on AIX 7.2 TL4 SP2 under QEMU (emulated POWER8), with
+`tests/run-tests-aix.sh`. Not tested on real POWER hardware or on AIX 7.3.
 
 ## Confinement
 
-On Linux/spt, confinement is a seccomp-BPF filter loaded immediately before
-the unikernel's entry point. On AIX the equivalent is the **per-WPAR syscall
-bitmap** installed by the containerd WPAR shim via `/dev/wpar_kmod` (the
-`KmodPolicyManager` in `containerd/internal/wpar/kmod_types_aix.go`).
+**The tender does not confine the unikernel.** On Linux, spt loads a seccomp
+filter which leaves the guest a handful of system calls on the file descriptors
+it was given. AIX has no equivalent, and nothing in this tender replaces it: a
+guest that is taken over can make any system call that the user running the
+tender can. What is left is the isolation of the environment around it:
 
-This tender **does not** load any seccomp filter. It simply loads and runs the
-unikernel; all system-call restriction is already in place when the tender
-process starts.
+- Run the tender in a WPAR, as an unprivileged user.
+- Do not treat a guest as better isolated than any other process in that WPAR.
 
-### Annotation: `io.containerd.wpar.solo5/syscall-profile`
+Two of the memory protections that Solo5 relies on are weaker on AIX as well:
 
-Callers that need a tighter syscall profile than the default WPAR bitmap can
-set the container annotation:
+- AIX does not enforce no-execute on mapped memory, not even with the
+  `sedmgr -c request` flag. Data, heap and stack of the guest are executable,
+  with or without `--x-exec-heap`. Read-only memory, including the code, *is*
+  protected against writes.
+- Page 0 of every process is readable, so reading through a NULL pointer returns
+  data instead of crashing. Writing through one does crash.
 
+Reads and writes beyond the end of a block device are refused by the bindings in
+the guest only, not by the tender.
+
+A per-WPAR system call filter would need an AIX kernel extension. Earlier
+versions of this document described one (`/dev/wpar_kmod`) and annotations for
+the containerd shim to configure it. Neither exists.
+
+## How it differs from spt
+
+The differences are in `include/spt_abi.h`, under `SPT_ABI_AIX`.
+
+**Memory.** AIX reserves the first three 256 MB segments of a process, so guest
+memory starts at `0x30000000` and guests are linked at `0x30100000`. It must end
+below the text of the tender at 4 GB, which limits `--mem` to 3328.
+
+**System calls.** AIX assigns system call numbers when the kernel is built, so
+they cannot be compiled into a guest. The kernel gives each process a descriptor
+for every system call it imports, with an entry point and a number. The tender
+copies those of the seven system calls a guest needs into `struct
+spt_boot_info`, along with the address of `errno`:
+
+| Solo5 operation | Linux              | AIX              |
+|-----------------|--------------------|------------------|
+| Console, net    | `read`, `write`    | `kread`, `kwrite` |
+| Block           | `pread64`, `pwrite64` | `kpread`, `kpwrite` |
+| Clocks          | `clock_gettime`    | `_clock_gettime` |
+| Yield           | `epoll_pwait`, `timerfd_settime` | `_poll` |
+| Exit            | `exit_group`       | `_exit`          |
+
+**Yield.** `poll()` counts in milliseconds, so `solo5_yield()` may return up to
+a millisecond late. It does not return early.
+
+## Building
+
+The tender and the guests need different compilers, as AIX executables are XCOFF
+and unikernels are ELF.
+
+The tender, with GCC on AIX (untested: so far it was compiled with
+`clang --target=powerpc64-ibm-aix7.2.0.0` and linked with the AIX `ld`):
+
+```sh
+./configure.sh --disable-toolchain --disable-elftool
+gmake
 ```
-io.containerd.wpar.solo5/syscall-profile: <profile-name>
+
+Guests, on another system, with GCC or Clang for big-endian ppc64 and the ELFv2
+ABI:
+
+```sh
+TARGET_CC="clang --target=powerpc64-unknown-freebsd" \
+TARGET_LD=ld.lld TARGET_OBJCOPY=llvm-objcopy ./configure.sh
+make
 ```
 
-The containerd WPAR shim reads this annotation in `service.go` (Create path)
-and selects the corresponding bitmap from a compiled-in profile table before
-calling `KmodPolicyManager.Activate()`. The tender itself never reads
-annotations; it relies solely on what is already in the kernel.
+Clang for `powerpc64-linux` does not work: it ignores
+`-mstack-protector-guard=global`. `configure.sh` checks for this.
 
-Predefined profile names (to be registered in the shim):
+To test, copy `solo5-wpar`, `tests/run-tests-aix.sh` and the
+`tests/*/*.spt` files to the AIX system and run
 
-| Profile name  | Description |
-|---------------|-------------|
-| `default`     | All syscalls allowed (permissive; same as no annotation). |
-| `solo5-spt`   | Solo5 spt-equivalent minimal set: `write(fd=1)`, `exit_group`, `poll`, `read`/`write` on registered fds, `clock_gettime`, `setitimer`. |
-| `solo5-spt-net` | `solo5-spt` + `read`/`write` on TAP fd. |
-| `solo5-spt-block` | `solo5-spt` + `pread`/`pwrite` on block fd. |
-
-The `solo5-spt` profile is the closest AIX equivalent to the Linux seccomp
-filter applied by spt_core.c. See §Syscall mapping below.
-
----
-
-## Syscall mapping: Linux spt → AIX wpar
-
-The following table maps each syscall in the Linux spt seccomp allowlist to
-its AIX counterpart. On AIX, syscalls are numbered differently and some
-syscalls simply do not exist; in those cases the AIX equivalent is noted.
-
-| Solo5 operation    | Linux spt syscall           | AIX equivalent                |
-|--------------------|-----------------------------|-------------------------------|
-| Console write      | `write(fd=1)`               | `write(fd=1)` — identical     |
-| Exit               | `exit_group`                | `_exit` / `exit`              |
-| Wait for events    | `epoll_pwait(epollfd)`      | `poll(fds, nfds, timeout)`    |
-| Set timer          | `timerfd_settime(timerfd)`  | `setitimer(ITIMER_REAL, …)`   |
-| Clock read         | `clock_gettime(CLOCK_MONOTONIC)` | `clock_gettime(CLOCK_MONOTONIC)` — identical |
-| Clock read         | `clock_gettime(CLOCK_REALTIME)`  | `clock_gettime(CLOCK_REALTIME)` — identical |
-| x86-64 TLS         | `arch_prctl(ARCH_SET_FS)`   | N/A (not needed on POWER)     |
-| Network read       | `read(tap_fd)`              | `read(tap_fd)` — identical    |
-| Network write      | `write(tap_fd)`             | `write(tap_fd)` — identical   |
-| Block read         | `pread64(blk_fd, …)`        | `pread(blk_fd, …)` (no `64` suffix on AIX) |
-| Block write        | `pwrite64(blk_fd, …)`       | `pwrite(blk_fd, …)` (no `64` suffix) |
-
-### epoll → poll
-
-The spt binding passes `spt_boot_info.epollfd` to `epoll_pwait()`. The AIX
-binding instead calls `poll(2)` using `spt_boot_info.epollfd` directly as the
-file descriptor representing the timer pipe's read end. Network fds are passed
-to the binding via the manifest's `hostfd` field and polled inline.
-
-The `struct epoll_event` is replaced by `struct pollfd`. Events returned by
-`poll()` with `POLLIN` on the timer slot (index 0, identified by
-`SPT_INTERNAL_TIMERFD`) are translated to timer expiry; events on any other
-slot are translated to network-receive notifications.
-
-### timerfd → SIGALRM + pipe
-
-`timerfd_settime` does not exist on AIX. The wpar binding calls
-`setitimer(ITIMER_REAL, &itimerval, NULL)` directly. The wpar tender installs
-a `SIGALRM` handler that writes one byte to a self-pipe; the read end of the
-pipe is slot 0 in the `pollfds[]` array and is conveyed to the unikernel as
-`spt_boot_info.epollfd`. `spt_boot_info.timerfd` is set to `-1`.
-
-Draining the pipe (consuming the byte) before the next `poll()` is the
-responsibility of the unikernel binding.
-
----
+```sh
+run-tests-aix.sh ./solo5-wpar DIRECTORY-WITH-SPT-FILES
+```
 
 ## Networking
 
-TAP networking uses the AIX **ethertap** pseudo-driver. Each TAP interface
-has its own character device node at `/dev/tapN`. The interface must be
-pre-created by the administrator or the containerd WPAR shim before the tender
-is invoked:
+Each TAP interface has a device node, `/dev/tapN`. To create one and give the
+host side an address:
 
 ```sh
-# Create the TAP interface (run once per host or per container by the shim):
-mkdev -l tap0 -c if -s tap -t ethertap
-
-# Pass the interface name to the tender:
-solo5-wpar --net:service=tap0 unikernel.elf
+mkdev -c adapter -s pseudo -t tapent
+ifconfig tap0 inet 192.0.2.1 netmask 255.255.255.0 up
+solo5-wpar --net:service0=tap0 -- unikernel.spt
 ```
 
-The containerd WPAR shim may also open the TAP fd before exec-ing the tender
-and pass it via the `@<num>` syntax:
+- This needs the AIX Ethernet support (`devices.common.IBM.ethernet`), which is
+  not installed on a system without an Ethernet adapter. Without it, `ifconfig`
+  fails with "error calling entry point for /usr/lib/drivers/if_en".
+- Opening `/dev/tapN` requires root or the `PV_NET_CNTL` privilege, and only one
+  process can have it open.
+- AIX takes the interface down when the device is closed. The tender brings it up
+  again when it starts.
+- The MTU cannot be more than 1500.
 
-```sh
-solo5-wpar --net:service=@5 unikernel.elf
-```
-
-This is the preferred path for container integration, because it allows the
-shim to configure the interface (address, routing) before the unikernel
-processes any packets.
-
----
+`--net:NAME=@N` uses the TAP device which is already open as file descriptor N,
+so that whatever starts the tender can open it and the tender can run without
+privileges. This is not tested on AIX.
 
 ## Storage
 
-Block storage uses regular files or character-mode block devices, opened
-`O_RDWR` and sized via `lseek(SEEK_END)`.
-
-### LVM logical volumes (not implemented)
-
-AIX LVM logical volumes (`/dev/fslv00`, `/dev/hd1`, etc.) can be passed as
-the `--block:NAME=PATH` path. The current implementation uses
-`lseek(SEEK_END)` to determine capacity, which works on AIX character-mode
-devices. For environments where `lseek(SEEK_END)` is unreliable (e.g. a
-volume group member that has not been varied on), the correct AIX approach is:
-
-```c
-#include <sys/ioctl.h>
-#include <sys/devinfo.h>
-
-struct devinfo di;
-ioctl(fd, IOCINFO, &di);
-off_t capacity = (off_t)di.un.dk.numblks * di.un.dk.blksize;
-```
-
-This is tracked as a future improvement. File a bug with the label
-`wpar-lvm-support` to request it.
-
-### Raw device slices — "r mode" (not implemented)
-
-The annotation:
-
-```
-io.containerd.wpar.solo5/block-device-mode: r
-```
-
-is **reserved** for a future "raw slice" mode where the block backing store is
-a raw AIX disk partition (`/dev/rhdiskN`, `/dev/rhd*`). In raw mode:
-
-- The fd is opened with `O_RDWR | O_DIRECT` (AIX equivalent).
-- Capacity is determined via `IOCINFO`.
-- The container must run with `PV_PROC_SYSCONFIG` or equivalent privilege.
-- Offset bounds enforcement becomes the responsibility of the tender (via an
-  AIX-specific interposer or kmod bitmap rule on `pread`/`pwrite` arguments),
-  since the WPAR kernel bitmap does not filter syscall arguments.
-
-Neither the shim nor this tender currently reads or acts on this annotation.
-
----
-
-## Build
-
-The tender is enabled when `configure.sh` detects an AIX host toolchain
-(`CONFIG_WPAR_TENDER=1`). On non-AIX hosts it is silently omitted.
-
-```sh
-# On AIX with GCC:
-./configure.sh
-make
-# Produces: tenders/wpar/solo5-wpar
-```
-
-The tender is installed alongside `solo5-spt` and `solo5-hvt`:
-
-```sh
-make install
-# Installs as: ${PREFIX}/bin/solo5-wpar
-```
-
----
-
-## Integration with containerd WPAR shim
-
-The containerd WPAR shim (`containerd-shim-wpar-v1`) invokes the tender as
-part of its `Start` lifecycle step. The full invocation sequence is:
-
-1. Shim creates the WPAR (`mkwpar`).
-2. Shim installs the syscall bitmap (`KmodPolicyManager.Activate`).
-3. Shim creates/opens the TAP interface and passes the fd.
-4. Shim exec-s `solo5-wpar` inside the WPAR:
-
-   ```sh
-   solo5-wpar \
-     --mem=512 \
-     --net:eth0=@<tap_fd> \
-     --block:data=@<blk_fd> \
-     /path/to/unikernel.spt \
-     [unikernel-args…]
-   ```
-
-5. The tender maps guest memory, registers the poll array, and launches the
-   unikernel.
-
-The annotation `io.containerd.wpar.solo5/syscall-profile` (see §Confinement)
-is consumed by the shim in step 2, not by the tender.
+`--block:NAME=PATH` takes a regular file, whose size must be a multiple of the
+sector size. Raw disks and logical volumes are untested: `lseek(SEEK_END)`,
+which determines the capacity, may not work on them, in which case the tender
+would have to use the `IOCINFO` ioctl.

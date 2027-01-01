@@ -46,8 +46,13 @@ hvt_SRCS := hvt/start.c $(common_SRCS) $(common_hvt_SRCS) hvt/time.c \
 
 spt_SRCS := spt/start.c \
     abort.c crt.c printf.c lib.c mem.c exit.c log.c cmdline.c tls.c mft.c \
-    spt/bindings.c spt/block.c spt/net.c spt/platform.c \
-    spt/sys_linux_$(CONFIG_TARGET_ARCH).c
+    spt/bindings.c spt/block.c spt/net.c spt/platform.c
+
+ifeq ($(CONFIG_TARGET_ARCH), ppc64)
+spt_SRCS += spt/sys_aix_ppc64.c spt/sys_aix_call_ppc64.S
+else
+spt_SRCS += spt/sys_linux_$(CONFIG_TARGET_ARCH).c
+endif
 
 virtio_SRCS := virtio/boot.S virtio/start.c $(common_SRCS) \
     virtio/platform.c virtio/platform_intr.c \
@@ -111,7 +116,8 @@ define CPP.lds
 	  printf '2015-2026 Contributors as noted in the AUTHORS file */\n' ; \
 	  printf '\n/* This file is generated, do not edit!\n' ; \
 	  printf '   Edit its source, $<, instead */\n\n' ; \
-	  $(HOSTCC) -E -P -undef -D SOLO5_$(ABI) -x c $< ; } > $@
+	  $(HOSTCC) -E -P -undef -D SOLO5_$(ABI) \
+	      -D SOLO5_TARGET_$(CONFIG_TARGET_ARCH) -x c $< ; } > $@
 endef
 
 stub_OBJS := $(patsubst %.c,%.o,$(patsubst %.S,%.o,$(stub_SRCS)))

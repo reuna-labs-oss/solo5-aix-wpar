@@ -27,6 +27,9 @@ void platform_init(const void *arg)
 {
     const struct spt_boot_info *bi = arg;
 
+#ifdef SPT_ABI_AIX
+    sys_aix_init(bi);
+#endif
     cmdline = bi->cmdline;
     mem_size = bi->mem_size;
 }

@@ -99,9 +99,11 @@ solo5_result_t solo5_tls_init(uintptr_t tls)
     if ((void *)tls == NULL)
         return SOLO5_R_EINVAL;
 
-#if !(defined(__riscv) && (__riscv_xlen == 64))
+#if !(defined(__riscv) && (__riscv_xlen == 64)) && !defined(__powerpc64__)
     /* Set tp at its proper place in the TLS block. Not on RISC-V, where the
-     * thread variables start at tp itself and this would land on live data. */
+     * thread variables start at tp itself and this would land on live data, and
+     * not on POWER, where tp points 0x7000 bytes after the start of the block
+     * and this may be beyond the end of it. */
     uintptr_t *tmp = (uintptr_t *)solo5_tls_tp_offset(tls);
     *tmp = (uintptr_t)tmp;
 #endif

@@ -22,9 +22,7 @@
  * wpar_main.c: Main program for the AIX WPAR tender.
  *
  * This is a near-verbatim port of spt_main.c.  The only structural difference
- * is that we target ABI SPT_ABI_TARGET (the binary must be built for
- * solo5-spt) and we do not configure a seccomp context — confinement is
- * wholly delegated to the per-WPAR syscall bitmap.
+ * is that we do not configure a seccomp context; see WPAR.md, "Confinement".
  */
 
 #include <assert.h>
@@ -42,12 +40,17 @@
 #include "wpar.h"
 #include "version.h"
 
-extern struct wpar_module __start_modules;
-extern struct wpar_module __stop_modules;
+static const struct wpar_module *const wpar_modules[] = {
+    &wpar_module_core, &wpar_module_net, &wpar_module_block, NULL};
+
+#define FOREACH_MODULE(m)                                                      \
+    for (const struct wpar_module *const *p_ = wpar_modules, *m;               \
+         (m = *p_) != NULL; p_++)
 
 static void setup_modules(struct wpar *w, struct mft *mft)
 {
-    for (struct wpar_module *m = &__start_modules; m < &__stop_modules; m++) {
+    FOREACH_MODULE(m)
+    {
         assert(m->ops.setup);
         if (m->ops.setup(w, mft)) {
             warnx("Module `%s' setup failed", m->name);
@@ -76,7 +79,8 @@ static void setup_modules(struct wpar *w, struct mft *mft)
 
 static int handle_cmdarg(char *cmdarg, struct mft *mft)
 {
-    for (struct wpar_module *m = &__start_modules; m < &__stop_modules; m++) {
+    FOREACH_MODULE(m)
+    {
         if (m->ops.handle_cmdarg) {
             if (m->ops.handle_cmdarg(cmdarg, mft) == 0)
                 return 0;
@@ -108,12 +112,13 @@ static void usage(const char *prog)
     fprintf(stderr, "    --help (display this help)\n");
     fprintf(stderr, "    --version (display version information)\n");
     fprintf(stderr, "Compiled-in modules: ");
-    for (struct wpar_module *m = &__start_modules; m < &__stop_modules; m++)
-        fprintf(stderr, "%s ", m->name);
+    FOREACH_MODULE(m)
+    fprintf(stderr, "%s ", m->name);
     fprintf(stderr, "\n");
     fprintf(stderr, "Compiled-in module options:\n");
     int nm = 0;
-    for (struct wpar_module *m = &__start_modules; m < &__stop_modules; m++) {
+    FOREACH_MODULE(m)
+    {
         if (m->ops.usage) {
             fprintf(stderr, "    %s\n", m->ops.usage());
             nm++;
@@ -223,7 +228,12 @@ int main(int argc, char **argv)
     argc--;
     argv++;
 
-    struct wpar *w = wpar_init(mem_size);
+    /*
+     * --mem is the amount of memory, the rest of the code wants its end.
+     */
+    if (mem_size > WPAR_GUEST_MEM_LIMIT)
+        mem_size = WPAR_GUEST_MEM_LIMIT; /* Rejected by wpar_init() */
+    struct wpar *w = wpar_init(SPT_HOST_MEM_BASE + mem_size);
 
     elf_load(elf_fd, elf_filename, w->mem, w->mem_size, SPT_GUEST_MIN_BASE,
              wpar_guest_mprotect, w, &p_entry, &p_end);

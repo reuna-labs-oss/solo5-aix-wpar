@@ -41,9 +41,61 @@
 #define SPT_ABI_VERSION 2
 
 /*
- * Lowest virtual address at which guests can be loaded.
+ * AIX hosts (the wpar tender) differ from the other spt hosts in two ways:
+ *
+ * - The first three 256 MB segments of a process belong to the system, so
+ *   guest memory starts at 0x30000000 instead of just above address 0.
+ * - System call numbers are not fixed. The kernel hands every process a
+ *   descriptor (entry point and number) for each system call it imports, so
+ *   the tender passes the ones a guest needs in struct spt_boot_info.
+ *
+ * Guests for AIX are the only big-endian ppc64 ones.
  */
+#if defined(_AIX) || (defined(__powerpc64__) && defined(__BIG_ENDIAN__))
+#define SPT_ABI_AIX 1
+#endif
+
+/*
+ * The lowest memory address at which we can mmap() memory on the host. See
+ * spt_main.c for an explanation.
+ */
+#ifdef SPT_ABI_AIX
+#define SPT_HOST_MEM_BASE 0x30000000
+#else
+#define SPT_HOST_MEM_BASE 0x10000
+#endif
+
+/*
+ * Lowest virtual address at which guests can be loaded. Must match TEXT_START
+ * in bindings/solo5.lds.
+ */
+#ifdef SPT_ABI_AIX
+#define SPT_GUEST_MIN_BASE (SPT_HOST_MEM_BASE + 0x100000)
+#else
 #define SPT_GUEST_MIN_BASE 0x100000
+#endif
+
+#ifdef SPT_ABI_AIX
+/*
+ * The system calls available to a guest on AIX, as indexes into
+ * spt_boot_info.sys[].
+ */
+enum spt_aix_sys {
+    SPT_AIX_SYS_READ,
+    SPT_AIX_SYS_WRITE,
+    SPT_AIX_SYS_PREAD,
+    SPT_AIX_SYS_PWRITE,
+    SPT_AIX_SYS_EXIT,
+    SPT_AIX_SYS_CLOCK_GETTIME,
+    SPT_AIX_SYS_POLL,
+    SPT_AIX_SYS_MAX
+};
+
+struct spt_aix_syscall {
+    uint64_t entry; /* Address to branch to */
+    uint64_t number; /* System call number, passed in r2 */
+};
+#endif
 
 /*
  * A pointer to this structure is passed by the tender as the sole argument to
@@ -56,18 +108,17 @@ struct spt_boot_info {
     const void *mft; /* Address of application manifest */
     int epollfd; /* epoll() set for yield() */
     int timerfd; /* internal timerfd for yield() */
+#ifdef SPT_ABI_AIX
+    /* epollfd and timerfd are not used on AIX: yield() uses poll(). */
+    struct spt_aix_syscall sys[SPT_AIX_SYS_MAX];
+    const int *sys_errno; /* Where the kernel stores errno */
+#endif
 };
 
 /*
  * Identifier (data.u64) for internal timerfd in epoll() set.
  */
 #define SPT_INTERNAL_TIMERFD (~1U)
-
-/*
- * The lowest memory address at which we can mmap() memory on the host. See
- * spt_main.c for an explanation.
- */
-#define SPT_HOST_MEM_BASE 0x10000
 
 /*
  * Guest low memory layout.

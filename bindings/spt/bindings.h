@@ -50,13 +50,34 @@ struct sys_itimerspec {
     struct sys_timespec it_value;
 };
 
+#ifdef SPT_ABI_AIX
+#define SYS_CLOCK_REALTIME  9
+#define SYS_CLOCK_MONOTONIC 10
+#else
 #define SYS_CLOCK_REALTIME  0
 #define SYS_CLOCK_MONOTONIC 1
+#endif
 
 long sys_clock_gettime(const long which, void *ts);
 
 #define SYS_EINTR  -4
 #define SYS_EAGAIN -11
+
+#ifdef SPT_ABI_AIX
+
+void sys_aix_init(const struct spt_boot_info *bi);
+
+struct sys_pollfd {
+    int fd;
+    unsigned short events;
+    unsigned short revents;
+};
+
+#define SYS_POLLIN 0x0001
+
+long sys_poll(struct sys_pollfd *fds, long nfds, long timeout_ms);
+
+#endif
 
 /*
  * Ah, the wonders of Linux ABIs...

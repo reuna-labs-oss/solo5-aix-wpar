@@ -129,12 +129,16 @@ static uint16_t checksum(uint16_t *addr, size_t count)
 
 static uint16_t htons(uint16_t x)
 {
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    return x;
+#else
     return (x << 8) + (x >> 8);
+#endif
 }
 
 static uint16_t ntohs(uint16_t x)
 {
-    return (x << 8) + (x >> 8);
+    return htons(x);
 }
 
 /*

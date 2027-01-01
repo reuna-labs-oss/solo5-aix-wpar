@@ -21,39 +21,9 @@
 /*
  * wpar_module_block.c: Block device module for the AIX WPAR tender.
  *
- * This module is a straightforward port of spt_module_block.c.  The only
- * material difference is the absence of seccomp rules: the per-WPAR kmod
- * bitmap installed by the containerd shim is the confinement mechanism on
- * AIX.  All pread/pwrite calls within the capacity bounds are implicitly
- * permitted.
- *
- * LVM and raw device slices (NOTE — not implemented)
- * ---------------------------------------------------
- * On AIX, block storage may come from one of three sources:
- *
- *   1. Regular files (current implementation) — simplest and fully portable.
- *      Open O_RDWR, capacity via lseek(SEEK_END).
- *
- *   2. LVM logical volumes (e.g. /dev/fslv00) — expose a raw block device.
- *      The caller would pass the LVM LV device path via
- * --block:NAME=/dev/fslvNN. Capacity must be obtained via ioctl(IOCINFO) on AIX
- * (not BLKGETSIZE64 which is Linux-only); see <sys/ioctl.h> and devinfo
- * structure.  The existing block_attach() falls back to lseek(SEEK_END) which
- * works on AIX character-mode LV devices opened O_RDWR, but is less reliable
- * than IOCINFO for raw volume group elements.  An AIX-specific block_attach
- *      variant using IOCINFO should be added when LV backing is needed.
- *
- *   3. Raw device slices (rX mode) — AIX 's "raw disk" access via /dev/rhdiskN
- *      or /dev/rhd*.  Opening in O_RDWR gives direct sector access.  Capacity
- *      via IOCINFO or lseek(SEEK_END).  Requires the container to run with
- *      PV_PROC_SYSCONFIG or similar privilege.  Not implemented here; the
- *      containerd WPAR shim annotation
- *      "io.containerd.wpar.solo5/block-device-mode" with value "r" (raw) is
- *      reserved for this purpose but not yet consumed by either the shim or
- *      the tender.
- *
- * Until LVM/raw support is required, the regular-file path is sufficient for
- * disk-image-backed unikernels.
+ * This module is a straightforward port of spt_module_block.c, without the
+ * seccomp rules. Reads and writes beyond the capacity are therefore only
+ * refused by the bindings in the guest; see WPAR.md, "Confinement".
  */
 
 #define _FILE_OFFSET_BITS 64
@@ -162,18 +132,6 @@ static int setup(struct wpar *w __attribute__((unused)), struct mft *mft)
                  "%." XSTR(MFT_NAME_MAX) "s: Backing storage must be at least "
                                          "1 block (%hu bytes) in size",
                  name, block_size);
-
-        /*
-         * No seccomp rules to add.  On AIX all pread/pwrite(2) calls for the
-         * block fd are permitted by the per-WPAR kmod bitmap.  The capacity
-         * boundary is enforced by the unikernel binding (which must not issue
-         * pread/pwrite beyond capacity - block_size), not by the tender.
-         *
-         * If stricter bounds enforcement is desired in the future, an AIX
-         * equivalent would be a libc interposer or a kmod bitmap rule that
-         * intercepts pread/pwrite and validates the offset argument before
-         * forwarding.  That mechanism is out of scope here.
-         */
     }
 
     return 0;
@@ -184,13 +142,7 @@ static const char *usage(void)
     return "--block:NAME=PATH (attach block device/file at PATH as block "
            "storage NAME)\n"
            "  [ --block-sector-size:NAME=SECTORSIZE ] (set sector size for "
-           "block device NAME; must be a power of two >= 512)\n"
-           "\n"
-           "NOTE: LVM logical volumes (/dev/fslvNN) and raw disk slices\n"
-           "      (/dev/rhdiskN) may be used as PATH, but the tender opens\n"
-           "      them as regular files (O_RDWR + lseek for capacity).\n"
-           "      For proper IOCINFO-based capacity detection on raw devices,\n"
-           "      see the 'r mode' note in wpar_module_block.c and WPAR.md.";
+           "block device NAME; must be a power of two >= 512)";
 }
 
 DECLARE_MODULE(block, .setup = setup, .handle_cmdarg = handle_cmdarg,
