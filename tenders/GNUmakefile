@@ -152,7 +152,7 @@ ifdef CONFIG_WPAR_TENDER
 HOSTCPPFLAGS += -I$(TOPDIR)/tenders/common/aix
 HOSTLDLIBS += -Wl,-bI:$(TOPDIR)/tenders/wpar/wpar.imp
 
-wpar_SRCS := wpar/wpar_main.c wpar/wpar_core.c \
+wpar_SRCS := wpar/wpar_main.c wpar/wpar_core.c wpar/wpar_confine.c \
     wpar/wpar_module_net.c wpar/wpar_module_block.c
 
 wpar_OBJS := $(patsubst %.c,%.o,$(wpar_SRCS))

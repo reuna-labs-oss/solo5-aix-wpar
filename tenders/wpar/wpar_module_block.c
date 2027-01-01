@@ -22,8 +22,8 @@
  * wpar_module_block.c: Block device module for the AIX WPAR tender.
  *
  * This module is a straightforward port of spt_module_block.c, without the
- * seccomp rules. Reads and writes beyond the capacity are therefore only
- * refused by the bindings in the guest; see WPAR.md, "Confinement".
+ * seccomp rules. Writes beyond the capacity are refused by a limit on the file
+ * size that wpar_confine.c sets, if it can; see WPAR.md, "Confinement".
  */
 
 #define _FILE_OFFSET_BITS 64

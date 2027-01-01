@@ -24,7 +24,7 @@
  * The wpar tender is the AIX WPAR port of Solo5's spt (Secure Process Tender).
  * It runs the unikernel as a plain AIX process, normally inside a WPAR.
  *
- * The tender itself does not confine the guest: see WPAR.md, "Confinement".
+ * It confines the guest with /proc: see WPAR.md, "Confinement".
  */
 
 #ifndef WPAR_H
@@ -67,6 +67,8 @@ int wpar_guest_mprotect(void *t_arg, uint64_t addr_start, uint64_t addr_end,
 
 void wpar_boot_info_init(struct wpar *w, uint64_t p_end, int cmdline_argc,
                          char **cmdline_argv, struct mft *mft, size_t mft_size);
+
+void wpar_confine(const struct wpar *w, const struct mft *mft);
 
 void wpar_run(struct wpar *w, uint64_t p_entry);
 

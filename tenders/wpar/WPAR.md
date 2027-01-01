@@ -11,30 +11,55 @@ Tested on AIX 7.2 TL4 SP2 under QEMU (emulated POWER8), with
 
 ## Confinement
 
-**The tender does not confine the unikernel.** On Linux, spt loads a seccomp
-filter which leaves the guest a handful of system calls on the file descriptors
-it was given. AIX has no equivalent, and nothing in this tender replaces it: a
-guest that is taken over can make any system call that the user running the
-tender can. What is left is the isolation of the environment around it:
+The guest can make the seven system calls listed below and no others, on the
+console and the devices it was given. On Linux, spt does this with seccomp. AIX
+has no such filter, but `/proc` can stop a process on entry to chosen system
+calls, so the tender splits in two (`wpar_confine.c`):
 
-- Run the tender in a WPAR, as an unprivileged user.
-- Do not treat a guest as better isolated than any other process in that WPAR.
+- The child becomes the guest. It closes all file descriptors other than those
+  of the console and the devices, and gives up root if it has it, to become
+  `nobody`.
+- The parent has the child stopped on entry to every other system call, and
+  kills it when that happens. It prints the number of the system call, and ends
+  with `SIGSYS`. Otherwise it ends as the guest does.
 
-Two of the memory protections that Solo5 relies on are weaker on AIX as well:
+The seven system calls do not involve the parent. In the emulated test system
+they take 0.3 to 0.4 microseconds longer than without the filter.
 
-- AIX does not enforce no-execute on mapped memory, not even with the
-  `sedmgr -c request` flag. Data, heap and stack of the guest are executable,
-  with or without `--x-exec-heap`. Read-only memory, including the code, *is*
-  protected against writes.
-- Page 0 of every process is readable, so reading through a NULL pointer returns
-  data instead of crashing. Writing through one does crash.
+This needs `/proc`, and no privileges. The tender does not start a guest that it
+cannot confine. The file `solo5-wpar` must be readable, not just executable, for
+the user running it.
 
-Reads and writes beyond the end of a block device are refused by the bindings in
-the guest only, not by the tender.
+### What was tested
 
-A per-WPAR system call filter would need an AIX kernel extension. Earlier
-versions of this document described one (`/dev/wpar_kmod`) and annotations for
-the containerd shim to configure it. Neither exists.
+On AIX 7.2, as an unprivileged user: every system call number up to 1200 other
+than the seven, and ways to disguise a number. None of them returned to the
+guest. The kernel ignores the upper 32 bits of a number, and so does the filter.
+`tests/run-tests-aix.sh` has a guest try to create a file, and checks that it is
+killed and that there is no file. That last part matters, as AIX completes the
+system call of a process which is killed while it is stopped on entry to it.
+
+### What is weaker than on Linux
+
+- **Killing the tender with `SIGKILL`.** The kernel then kills the guest, but if
+  the guest is stopped on entry to a system call at that very moment, it still
+  makes that one call, as the user of the guest. It cannot be used to `fork()`.
+  Stop the tender with `SIGTERM` instead: on that, `SIGHUP`, `SIGINT`,
+  `SIGQUIT`, `SIGALRM`, `SIGUSR1` and `SIGUSR2` it aborts the call first.
+- **The arguments of system calls are not checked**, only their numbers. The
+  guest can read from the console if that is open for reading. It cannot extend
+  the file behind a block device, unless the console is a file as well: both
+  have the same size limit, so the tender does not set it then. With several
+  block devices, the limit is the size of the largest.
+- **Data is executable.** AIX does not enforce no-execute on mapped memory, not
+  even with the `sedmgr -c request` flag. Data, heap and stack of the guest are
+  executable, with or without `--x-exec-heap`. Read-only memory, including the
+  code, *is* protected against writes. Code that is injected into a guest is
+  confined like the rest of it.
+- **Page 0 of every process is readable**, so reading through a NULL pointer
+  returns data instead of crashing. Writing through one does crash.
+
+Run the tender as an unprivileged user in a WPAR anyway.
 
 ## How it differs from spt
 
