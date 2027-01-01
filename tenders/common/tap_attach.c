@@ -118,7 +118,6 @@ static int tap_fd_ifname(int fd, char *name)
      *
      * In the @<num> fd-passing path this is called only to validate that the
      * fd really is a TAP interface and to extract the name for tap_configure.
-     * We tolerate errors here and fall back to the ifaddrs scan.
      */
     DIR *dir = opendir("/dev");
     if (dir == NULL)
