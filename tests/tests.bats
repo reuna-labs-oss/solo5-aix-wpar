@@ -101,7 +101,21 @@ setup() {
   NET2=tap102
 }
 
+# Start ping in the background, after a delay in seconds.
+ping_later() {
+  local delay="$1"
+  shift
+  ( sleep "${delay}"; exec ${TIMEOUT} 60s ping "$@" ) &
+  PINGS="${PINGS} $!"
+}
+
 teardown() {
+  # A ping that outlives its test would send packets to the next one, which
+  # may expect others.
+  if [ -n "${PINGS}" ]; then
+    kill ${PINGS} 2>/dev/null || true
+    wait ${PINGS} 2>/dev/null || true
+  fi
   echo "${output}"
   rm -f ${BATS_TMPDIR}/storage*.img
 }
@@ -648,7 +662,7 @@ tap_reup() {
 @test "net hvt" {
   skip_unless_root
 
-  ( sleep 1; ${TIMEOUT} 60s ping -fq -c 100000 ${NET0_IP} ) &
+  ping_later 1 -fq -c 100000 ${NET0_IP}
   tap_reup
   hvt_run --net:service0=${NET0} -- test_net/test_net.hvt limit
   # This test is flaky on FreeBSD and OpenBSD, because some packets are often
@@ -670,7 +684,7 @@ tap_reup() {
 @test "net virtio" {
   skip_unless_root
 
-  ( sleep 3; ${TIMEOUT} 60s ping -fq -c 100000 ${NET0_IP} ) &
+  ping_later 3 -fq -c 100000 ${NET0_IP}
   virtio_run -n ${NET0} -- test_net/test_net.virtio limit
   virtio_expect_success
 }
@@ -678,7 +692,7 @@ tap_reup() {
 @test "net spt" {
   skip_unless_root
 
-  ( sleep 1; ${TIMEOUT} 60s ping -fq -c 100000 ${NET0_IP} ) &
+  ping_later 1 -fq -c 100000 ${NET0_IP}
   spt_run --net:service0=${NET0} -- test_net/test_net.spt limit
   expect_success
 }
@@ -688,8 +702,8 @@ tap_reup() {
   [ "${CONFIG_HOST}" = "OpenBSD" ] && skip "breaks on OpenBSD due to #374"
   [ "${CONFIG_HOST}" = "DragonFly" ] && skip "fails on DragonFly"
 
-  ( sleep 1; ${TIMEOUT} 60s ping -fq -c 50000 ${NET0_IP} ) &
-  ( sleep 1; ${TIMEOUT} 60s ping -fq -c 50000 ${NET1_IP} ) &
+  ping_later 1 -fq -c 50000 ${NET0_IP}
+  ping_later 1 -fq -c 50000 ${NET1_IP}
   hvt_run --net:service0=${NET0} --net:service1=${NET1} -- \
       test_net_2if/test_net_2if.hvt limit
   expect_success
@@ -699,8 +713,8 @@ tap_reup() {
   [ $(id -u) -ne 0 ] && skip "Need root to run this test, for ping -f"
   [ "${CONFIG_HOST}" = "OpenBSD" ] && skip "breaks on OpenBSD due to #374"
 
-  ( sleep 2; ${TIMEOUT} 60s ping -fq -c 50000 ${NET0_IP} ) &
-  ( sleep 2; ${TIMEOUT} 60s ping -fq -c 50000 ${NET1_IP} ) &
+  ping_later 2 -fq -c 50000 ${NET0_IP}
+  ping_later 2 -fq -c 50000 ${NET1_IP}
   virtio_run -n ${NET0} -n ${NET1} -- \
       test_net_2if/test_net_2if.virtio limit
   virtio_expect_success
@@ -709,8 +723,8 @@ tap_reup() {
 @test "net_2if spt" {
   skip_unless_root
 
-  ( sleep 1; ${TIMEOUT} 60s ping -fq -c 50000 ${NET0_IP} ) &
-  ( sleep 1; ${TIMEOUT} 60s ping -fq -c 50000 ${NET1_IP} ) &
+  ping_later 1 -fq -c 50000 ${NET0_IP}
+  ping_later 1 -fq -c 50000 ${NET1_IP}
   spt_run --net:service0=${NET0} --net:service1=${NET1} -- \
       test_net_2if/test_net_2if.spt limit
   expect_success
@@ -741,7 +755,7 @@ tap_reup() {
 @test "net_ring hvt" {
   skip_unless_root
 
-  ( sleep 1; ${TIMEOUT} 60s ping -fq -c 10000 -p deadbeef ${NET0_IP} ) &
+  ping_later 1 -fq -c 10000 -p deadbeef ${NET0_IP}
   tap_reup
   hvt_run --net:service0=${NET0} -- test_net_ring/test_net_ring.hvt
   expect_success
@@ -750,7 +764,7 @@ tap_reup() {
 @test "net_ring spt" {
   skip_unless_root
 
-  ( sleep 1; ${TIMEOUT} 60s ping -fq -c 10000 -p deadbeef ${NET0_IP} ) &
+  ping_later 1 -fq -c 10000 -p deadbeef ${NET0_IP}
   spt_run --net:service0=${NET0} -- test_net_ring/test_net_ring.spt
   expect_success
 }
