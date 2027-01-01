@@ -114,8 +114,35 @@ t ssp 255 ABORT -- test_ssp
 t fpu 0 SUCCESS -- test_fpu
 t fpu_pe 0 SUCCESS -- test_fpu_pe
 t time 0 SUCCESS -- test_time
-KNOWN="there is no system call filter" \
-    t seccomp 159 '' -- test_seccomp
+# Numbers differ between systems and between 32 and 64-bit processes, so look
+# them up in a tender that is running. SIGSYS is 12.
+"$tender" --mem=2 -- "$dir/test_time.spt" >/dev/null 2>&1 &
+pid=$!
+sleep 1
+kopen=$(perl -e 'open F, "/proc/$ARGV[0]/sysent" or die; binmode F; local $/;
+    $x = <F>; for (0 .. unpack("x68N", $x) - 1) {
+        ($n, $o) = unpack("x" . (72 + 32 * $_) . "NN", $x);
+        print $n if unpack("x${o}Z*", $x) eq "kopen" }' $pid)
+for i in 1 2 3 4 5; do
+    t "seccomp $i" 140 "system call $kopen is not allowed" -- \
+        test_seccomp "$kopen" "$tmp/escaped"
+done
+t "seccomp bogus" 132 '' -- test_seccomp 32767 "$tmp/escaped"
+if [ -f "$tmp/escaped" ]; then
+    echo "FAILED  seccomp: the guest created a file"
+    failed=$((failed + 1))
+fi
+# Without its parent, the guest must not go on.
+guests=$(ps -e -o ppid= -o pid= | awk -v p=$pid '$1 == p { print $2 }')
+kill -9 $pid
+sleep 1
+if [ -z "$guests" ] || ps -p $guests >/dev/null; then
+    echo "FAILED  orphan: guest '$guests' of $pid is still there"
+    failed=$((failed + 1))
+else
+    echo "ok      orphan"
+    passed=$((passed + 1))
+fi
 zeroes "$img" 4096 1024
 t blk 0 SUCCESS --block:storage="$img" -- test_blk
 zeroes "$img" 4096 1024

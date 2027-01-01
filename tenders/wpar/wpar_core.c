@@ -23,7 +23,7 @@
  *
  * Compared to spt_core.c:
  *
- * - There is no seccomp filter; see WPAR.md, "Confinement".
+ * - Instead of a seccomp filter there is wpar_confine.c.
  * - There is no epoll or timerfd set up here: the guest calls poll() itself.
  * - The guest gets the system calls it needs from us, see spt_abi.h.
  */

@@ -243,5 +243,10 @@ int main(int argc, char **argv)
 
     wpar_boot_info_init(w, p_end, argc, argv, mft, mft_size);
 
+    /*
+     * No system calls other than those of the guest after this.
+     */
+    wpar_confine(w, mft);
+
     wpar_run(w, p_entry);
 }
