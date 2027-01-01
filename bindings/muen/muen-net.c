@@ -91,6 +91,11 @@ solo5_result_t solo5_net_read(solo5_handle_t handle, uint8_t *buf, size_t size,
         *read_size = pkt.length;
         return SOLO5_R_OK;
     } else {
+        /* Without draining, the read position stays behind forever and the
+         * device never delivers a packet again. */
+        if (result == MUCHANNEL_OVERRUN_DETECTED)
+            muen_channel_drain(net_devices[handle].net_in,
+                               &net_devices[handle].net_rdr);
         return SOLO5_R_AGAIN;
     }
 }
@@ -220,6 +225,8 @@ static bool muen_net_dev_init(const char *name, struct muen_net_device *device,
              device->mac_addr[3], device->mac_addr[4], device->mac_addr[5]);
     memcpy(info->mac_address, device->mac_addr, sizeof info->mac_address);
     info->mtu = 1500;
+    info->offloads = 0;
+    info->max_frame = info->mtu + SOLO5_NET_HLEN;
     log(INFO, "Solo5: Net: '%s': Using MAC address %s\n", name, mac_str);
     return true;
 }

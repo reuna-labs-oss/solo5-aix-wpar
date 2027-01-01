@@ -188,8 +188,8 @@ int main(int argc, char **argv)
     struct mft *mft;
     size_t mft_size;
     if (elf_load_note(elf_fd, elf_filename, MFT1_NOTE_TYPE, MFT1_NOTE_ALIGN,
-                      sizeof(struct mft), MFT1_NOTE_MAX_SIZE,
-                      (void **)&mft, &mft_size) == -1)
+                      sizeof(struct mft), MFT1_NOTE_MAX_SIZE, (void **)&mft,
+                      &mft_size) == -1)
         errx(1, "%s: No Solo5 manifest found in executable", elf_filename);
     if (mft_validate(mft, mft_size) == -1) {
         free(mft);

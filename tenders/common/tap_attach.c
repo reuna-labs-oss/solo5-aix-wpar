@@ -35,7 +35,7 @@
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#if defined(__aix__)
+#if defined(_AIX)
 #include <dirent.h>
 #endif
 
@@ -51,7 +51,7 @@
 #include <linux/sockios.h>
 
 /* Load the name of the net interface into (*name) */
-static int tap_fd_ifname(int fd, char *name)
+static int tap_fd_ifname(int fd, char *name, int *flags)
 {
     struct ifreq ifr;
 
@@ -65,6 +65,7 @@ static int tap_fd_ifname(int fd, char *name)
     }
     memcpy(name, ifr.ifr_name, IFNAMSIZ);
     name[IFNAMSIZ - 1] = '\0';
+    *flags = ifr.ifr_flags;
     return 0;
 }
 
@@ -77,7 +78,7 @@ static int tap_fd_ifname(int fd, char *name)
 #include <sys/socket.h>
 #include <net/if.h>
 
-#elif defined(__aix__)
+#elif defined(_AIX)
 
 /*
  * AIX TAP device specific.
@@ -98,10 +99,9 @@ static int tap_fd_ifname(int fd, char *name)
 #include <net/if.h>
 
 /* Load the name of the net interface into (*name) from the device node. */
-static int tap_fd_ifname(int fd, char *name)
+static int tap_fd_ifname(int fd, char *name, int *flags)
 {
     struct stat st;
-    const char *dn;
 
     if (fstat(fd, &st) == -1)
         return -1;
@@ -130,10 +130,12 @@ static int tap_fd_ifname(int fd, char *name)
         char devpath[PATH_MAX];
         snprintf(devpath, sizeof(devpath), "/dev/%s", de->d_name);
         struct stat ds;
-        if (stat(devpath, &ds) == 0 &&
-            S_ISCHR(ds.st_mode) &&
+        if (stat(devpath, &ds) == 0 && S_ISCHR(ds.st_mode) &&
             ds.st_rdev == st.st_rdev) {
-            strlcpy(name, de->d_name, IFNAMSIZ);
+            if (strlen(de->d_name) >= IFNAMSIZ)
+                break;
+            strcpy(name, de->d_name);
+            *flags = 0;
             closedir(dir);
             return 0;
         }
@@ -143,7 +145,8 @@ static int tap_fd_ifname(int fd, char *name)
     return -1;
 }
 
-#else /* !__linux__ && !__FreeBSD__ && !__OpenBSD__ && !__DragonFly__ && !__aix__ */
+#else /* !__linux__ && !__FreeBSD__ && !__OpenBSD__ && !__DragonFly__ && !_AIX \
+       */
 
 #error Unsupported target
 
@@ -154,7 +157,7 @@ static int tap_fd_ifname(int fd, char *name)
 #include <sys/stat.h>
 
 /* Load the name of the net interface into (*name) */
-static int tap_fd_ifname(int fd, char *name)
+static int tap_fd_ifname(int fd, char *name, int *flags)
 {
     struct stat st;
     const char *dn;
@@ -173,12 +176,13 @@ static int tap_fd_ifname(int fd, char *name)
     }
 
     strlcpy(name, dn, IFNAMSIZ);
+    *flags = 0;
     return 0;
 }
 
 #endif
 
-static int tap_configure(const char *ifname, int *mtu)
+static int tap_configure(int fd, const char *ifname, int *mtu, int extra)
 {
     struct ifreq ifr;
     int sock;
@@ -201,7 +205,8 @@ static int tap_configure(const char *ifname, int *mtu)
 
 #if defined(__linux__)
     /*
-     * Disable GRO/GSO offloads on the TAP interface.
+     * Disable GRO/GSO offloads on the TAP interface only if the user does not
+     * set IFF_VNET_HDR.
      *
      * Without IFF_VNET_HDR, the kernel can still deliver GRO-aggregated frames
      * (up to 64KB) via read() on the TAP fd. The guest reads with buffer of at
@@ -211,7 +216,9 @@ static int tap_configure(const char *ifname, int *mtu)
      *
      * Equivalent to: ethtool -K <iface> gro off gso off
      */
-    {
+    if (!(extra & IFF_VNET_HDR)) {
+        if (ioctl(fd, TUNSETOFFLOAD, 0) == -1)
+            goto fail;
         static const uint32_t cmds[] = {ETHTOOL_SGRO, ETHTOOL_SGSO};
         for (unsigned i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {
             struct ethtool_value eval;
@@ -237,7 +244,7 @@ fail: {
     return -1;
 }
 
-int tap_attach(const char *ifname, int *mtu)
+int tap_attach_with_flags(const char *ifname, int *mtu, int extra)
 {
     int fd;
 
@@ -248,6 +255,7 @@ int tap_attach(const char *ifname, int *mtu)
     if (ifname[0] == '@') {
         char name[IFNAMSIZ];
         char *endp;
+        int flags;
         long int maybe_fd = strtol(&ifname[1], &endp, 10);
         if (*endp != 0 /* Invalid character at (*endp)? */
             || endp == &ifname[1] /* Empty string? */)
@@ -260,9 +268,9 @@ int tap_attach(const char *ifname, int *mtu)
         fd = (int)maybe_fd;
         if (fcntl(fd, F_SETFL, O_NONBLOCK) == -1)
             return -1;
-        if (tap_fd_ifname(fd, name) == -1)
+        if (tap_fd_ifname(fd, name, &flags) == -1)
             return -1;
-        if (tap_configure(name, mtu) == -1)
+        if (tap_configure(fd, name, mtu, flags) == -1)
             return -1;
 
         return fd;
@@ -298,6 +306,7 @@ int tap_attach(const char *ifname, int *mtu)
     }
 
     int err;
+    int flags = 0;
 
 #if defined(__linux__)
     struct ifreq ifr;
@@ -318,7 +327,7 @@ int tap_attach(const char *ifname, int *mtu)
     /*
      * TODO: IFF_NO_PI may silently truncate packets on read().
      */
-    ifr.ifr_flags = IFF_TAP | IFF_NO_PI;
+    ifr.ifr_flags = IFF_TAP | IFF_NO_PI | extra;
     strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
 
     /*
@@ -342,6 +351,8 @@ int tap_attach(const char *ifname, int *mtu)
         return -1;
     }
 
+    flags = ifr.ifr_flags;
+
 #elif defined(__FreeBSD__) || defined(__DragonFly__)
 
     /*
@@ -351,6 +362,7 @@ int tap_attach(const char *ifname, int *mtu)
     if (!up)
         ;
 
+    assert(extra == 0);
     char devname[strlen(ifname) + 6];
 
     snprintf(devname, sizeof devname, "/dev/%s", ifname);
@@ -365,6 +377,7 @@ int tap_attach(const char *ifname, int *mtu)
         return -1;
     }
 
+    assert(extra == 0);
     char devname[strlen(ifname) + 6];
 
     snprintf(devname, sizeof devname, "/dev/%s", ifname);
@@ -372,7 +385,7 @@ int tap_attach(const char *ifname, int *mtu)
     if (fd == -1)
         return -1;
 
-#elif defined(__aix__)
+#elif defined(_AIX)
 
     /*
      * AIX: open /dev/tapN directly.  The ethertap driver raises IFF_UP when
@@ -383,6 +396,7 @@ int tap_attach(const char *ifname, int *mtu)
     if (!up)
         ;
 
+    assert(extra == 0);
     char devname[strlen(ifname) + 6];
 
     snprintf(devname, sizeof devname, "/dev/%s", ifname);
@@ -392,7 +406,7 @@ int tap_attach(const char *ifname, int *mtu)
 
 #endif
 
-    if (tap_configure(ifname, mtu) == -1) {
+    if (tap_configure(fd, ifname, mtu, flags) == -1) {
         err = errno;
         close(fd);
         errno = err;
@@ -400,6 +414,11 @@ int tap_attach(const char *ifname, int *mtu)
     }
 
     return fd;
+}
+
+int tap_attach(const char *ifname, int *mtu)
+{
+    return tap_attach_with_flags(ifname, mtu, 0);
 }
 
 void tap_attach_genmac(uint8_t *mac)
